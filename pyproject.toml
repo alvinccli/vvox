@@ -1,0 +1,67 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vvox"
+version = "0.4.0"
+description = "Robust CPU and CUDA mesh voxelizer with built-in 3MF support and repair reporting."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [
+  {name = "Chi Chung Li"}
+]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+  "numpy>=1.26,<2.5",
+  "trimesh>=4.6",
+  "networkx>=3.2",
+  "lxml>=6.0",
+]
+
+[project.optional-dependencies]
+cpu = [
+  "numba>=0.61",
+]
+cuda = [
+  "cupy-cuda12x[ctk]>=13.3; platform_system == 'Windows' or platform_system == 'Linux'",
+]
+dev = [
+  "build",
+  "pytest>=8.3",
+  "ruff",
+  "twine",
+]
+repair = [
+  "pymeshfix>=0.18",
+]
+
+[project.scripts]
+vvox = "vvox.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+src = ["src", "tests", "benchmarks"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/test_pipeline.py" = ["E402"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"

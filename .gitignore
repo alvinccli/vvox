@@ -1,0 +1,46 @@
+# Local environments
+.micromamba/
+.venv/
+venv/
+env/
+
+# Local editor settings
+.vscode/
+
+# Python caches and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build and packaging outputs
+build/
+dist/
+site/
+pip-wheel-metadata/
+*.egg-info/
+
+# Local temp and tool caches
+.tmp/
+.vvox-runtime/
+.cupy/
+pytest-cache-files-*/
+_avast_/
+
+# GPU compiler outputs
+*.cubin
+*.fatbin
+*.ptx
+
+# Generated voxelization assets and outputs
+*.npy
+*.npz
+*.stl
+*.obj
+*.3mf
+metadata.json
+dense.npz
+sparse_bricks.npz
