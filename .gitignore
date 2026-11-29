@@ -7,6 +7,9 @@ env/
 # Local editor settings
 .vscode/
 
+# Local release checklist
+/RELEASE_CHECKLIST.local.md
+
 # Python caches and test artifacts
 __pycache__/
 *.py[cod]

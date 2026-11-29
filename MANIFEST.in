@@ -2,4 +2,6 @@ include CHANGELOG.md
 include environment.yml
 recursive-include docs *.md
 recursive-include benchmarks *.md *.py
+include benchmarks/torus-preview.png
+include benchmarks/gyroid-preview.png
 recursive-include tests *.py

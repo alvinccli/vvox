@@ -152,11 +152,18 @@ execution step, not an availability check.
 
 ## Benchmarks
 
-The benchmark driver separates cold compilation from steady-state calls:
+The benchmark driver reports the first call separately from subsequent calls.
+The default box case includes loading and preparing a temporary STL.
 
 ```console
 micromamba run -p ./.micromamba python benchmarks/benchmark_vvox.py --backend cpu --extent 2 --pitch 0.05 --warmup 1 --repeats 5
 ```
+
+Use `--shape torus` for a hollow ring or `--shape gyroid` for a thin, connected
+sheet with internal channels. Both inputs are generated locally. Add
+`--prepared` to build and prepare the mesh once before timing. Run matching
+CPU and CUDA commands and compare the printed dense and sparse SHA-256 digests
+at the same pitch. An existing JIT cache can shorten the first call.
 
 Use `--backend cuda` for GPU measurements. Record hardware, Python, dependency
 versions, grid shape, requested outputs, cold time, steady-state distribution,

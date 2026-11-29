@@ -152,8 +152,8 @@ Request `outputs=("dense",)`, `("sparse",)`, or both.
   representation when both are present.
 
 ```python
-occupancy_xyz = result.to_numpy()             # shape (nx, ny, nz)
-occupancy_zyx = result.to_numpy(order="zyx") # shape (nz, ny, nx)
+occupancy_xyz = result.to_numpy()  # shape (nx, ny, nz)
+occupancy_zyx = result.to_numpy(order="zyx")  # shape (nz, ny, nx)
 ```
 
 Sparse-only CPU operation does not allocate a complete dense result internally.
@@ -228,6 +228,10 @@ On Windows, `vvox` discovers CUDA libraries under the active Python
 environment's `Library` directory and uses it as `CUDA_PATH` when no valid CUDA
 path is already configured.
 
+On Linux, `vvox` uses the environment prefix as a toolkit location only when
+its `bin` directory exists and it contains `bin/nvcc` or `include/cuda_runtime.h`.
+In a plain pip virtual environment, CuPy can discover CUDA independently.
+
 Before CuPy is imported, `vvox`:
 
 1. preserves an explicitly supplied `CUPY_CACHE_DIR`;
@@ -256,6 +260,11 @@ no execution engine.
 Confirm the NVIDIA driver is compatible, CuPy can enumerate the intended
 device, and the selected device index exists. Use `backend="cuda"` while
 diagnosing so the error is not replaced by normal automatic CPU selection.
+
+On Windows, CuPy can report `CUDA path could not be detected` when the CUDA
+12 pip wheels put the runtime and compiler in separate directories. To check
+kernel compilation and execution, run the [unit-cube example](../README.md#python-quick-start)
+with `backend="cuda"`. The expected output is `64` followed by `cuda`.
 
 ### A mesh cannot be repaired
 

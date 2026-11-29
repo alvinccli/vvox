@@ -19,7 +19,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
-  "numpy>=1.26,<2.5",
+  "numpy>=1.26",
   "trimesh>=4.6",
   "networkx>=3.2",
   "lxml>=6.0",
@@ -58,9 +58,6 @@ src = ["src", "tests", "benchmarks"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
-
-[tool.ruff.lint.per-file-ignores]
-"tests/test_pipeline.py" = ["E402"]
 
 [tool.ruff.format]
 quote-style = "double"

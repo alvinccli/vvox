@@ -88,7 +88,13 @@ def configure_cuda_environment() -> None:
         has_valid_cuda_path = (
             bool(current_cuda_path) and (Path(current_cuda_path) / "bin").exists()
         )
-        if not has_valid_cuda_path:
+        # A POSIX virtual environment has bin/ even when it has no CUDA toolkit.
+        has_toolkit_layout = (
+            os.name == "nt"
+            or (cuda_bin / "nvcc").is_file()
+            or (cuda_root / "include" / "cuda_runtime.h").is_file()
+        )
+        if not has_valid_cuda_path and has_toolkit_layout:
             os.environ["CUDA_PATH"] = str(cuda_root)
         _register_windows_dll_directory(cuda_bin)
         _register_windows_dll_directory(environment_bin)
