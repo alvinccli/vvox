@@ -4,7 +4,7 @@ Notable user-facing changes to `vvox` are recorded here. The project follows
 [Semantic Versioning](https://semver.org/) for its distribution version and
 separately records voxelization semantics in result diagnostics.
 
-## 0.4.0 - 2026-08-06
+## 0.4.0 - 2026-11-29
 
 Initial public release of `vvox`.
 

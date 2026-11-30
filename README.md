@@ -9,7 +9,7 @@ simulation. Load an STL, OBJ, or 3MF file, or pass a
 - **Repair common mesh defects before voxelizing.** Built-in cleanup merges
   duplicate vertices, removes duplicate or degenerate triangles, and can
   close small holes and correct inconsistent face winding. The optional
-  MeshFix pass can help with larger gaps. [See what changed in the repair report](#inspect-a-mesh-repair)
+  MeshFix pass can help with larger gaps. [See what changed in the repair report](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#inspect-a-mesh-repair)
 - **Match your simulation or image grid.** Supply the shape, origin, and voxel
   size to align the mask with an existing grid of cubic voxels, or let `vvox`
   fit the grid to the mesh. Use `prepare_mesh` once to reuse the same geometry
@@ -27,7 +27,7 @@ simulation. Load an STL, OBJ, or 3MF file, or pass a
   GTX 1070 Ti was 2.7× as fast as a Ryzen 5 1600X (median of five warm
   calls). Both returned byte-identical dense and sparse outputs.
 
-[Install vvox](#installation) · [Try the Python example](#python-quick-start) · [Use the command line](#command-line)
+[Install vvox](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#installation) · [Try the Python example](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#python-quick-start) · [Use the command line](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#command-line)
 
 ## Voxelizing a sheet gyroid
 
@@ -35,7 +35,7 @@ A thin wall winds through this cube, separating two networks of channels.
 The 3D view and middle slice show the occupied voxels at pitch 1/64.
 The benchmark uses the same 241,824-triangle mesh at each resolution.
 
-![Voxelized sheet gyroid with openings on the cube faces, beside an XY slice showing the thin curved walls between the channels.](benchmarks/gyroid-preview.png)
+![Voxelized sheet gyroid with openings on the cube faces, beside an XY slice showing the thin curved walls between the channels.](https://raw.githubusercontent.com/alvinccli/vvox/v0.4.0/benchmarks/gyroid-preview.png)
 
 | Pitch | Padded grid | Grid cells | CPU median | CUDA median |
 |---|---:|---:|---:|---:|
@@ -47,14 +47,14 @@ Going from 130³ to 258³ halves the voxel size. Each tile of 16 × 16 columns
 covers a smaller area of the gyroid. Rays that need exact arithmetic check
 fewer triangles on average, cutting the total exact checks from 39,738 to
 20,117. Both backends do these checks on the CPU, so both benefit.
-[Timing breakdown](benchmarks/RESULTS.md#gyroid-timing-breakdown)
+[Timing breakdown](https://github.com/alvinccli/vvox/blob/v0.4.0/benchmarks/RESULTS.md#gyroid-timing-breakdown)
 
 The table reports medians of five warm calls on a Ryzen 5 1600X and a GeForce GTX
 1070 Ti. Each call returned both packed dense and sparse occupancy to the
 host. The finest grid has 61.8× as many cells as the coarsest. It took
 1.49× as long on CPU and 1.23× as long on CUDA. The two backends matched
 both output hashes at every pitch.
-[First-call timings, output sizes, and reproduction commands](benchmarks/RESULTS.md#generated-sheet-gyroid)
+[First-call timings, output sizes, and reproduction commands](https://github.com/alvinccli/vvox/blob/v0.4.0/benchmarks/RESULTS.md#generated-sheet-gyroid)
 
 To run the gyroid demo from a checkout, install the CPU backend and run
 
@@ -183,7 +183,7 @@ occupancy. Supply the mesh and grid in the same coordinate frame and units.
 In a separate benchmark at the same pitch, the 8,192-triangle torus took
 279 ms on CPU and 13.5 ms on CUDA on an auto-fit 130 × 130 × 18 grid
 (five warm calls on the Ryzen 5 1600X and GTX 1070 Ti).
-[Torus preview and timings](benchmarks/RESULTS.md#generated-torus)
+[Torus preview and timings](https://github.com/alvinccli/vvox/blob/v0.4.0/benchmarks/RESULTS.md#generated-torus)
 
 ## Command line
 
@@ -206,17 +206,17 @@ in `metadata.json`. It also writes the requested `dense.npz` and/or
 
 ## Documentation
 
-- [Usage guide](docs/usage.md): inputs, grids, backends, outputs, CUDA setup,
+- [Usage guide](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/usage.md): inputs, grids, backends, outputs, CUDA setup,
   troubleshooting, and complete examples.
-- [Design decisions](docs/design.md): architectural choices, tradeoffs, and
+- [Design decisions](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/design.md): architectural choices, tradeoffs, and
   their advantages.
-- [Voxelization semantics](docs/voxelization-semantics.md): the formal occupancy and
+- [Voxelization semantics](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/voxelization-semantics.md): the formal occupancy and
   numerical-resolution contract.
-- [Development guide](docs/development.md): environment setup, repository
+- [Development guide](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/development.md): environment setup, repository
   structure, testing, benchmarks, and release checks.
-- [Benchmark snapshot](benchmarks/RESULTS.md): dated CPU/CUDA development
+- [Benchmark snapshot](https://github.com/alvinccli/vvox/blob/v0.4.0/benchmarks/RESULTS.md): dated CPU/CUDA development
   measurements.
-- [Changelog](CHANGELOG.md): versioned user-facing changes and compatibility
+- [Changelog](https://github.com/alvinccli/vvox/blob/v0.4.0/CHANGELOG.md): versioned user-facing changes and compatibility
   notes.
 
 ## Development
@@ -229,8 +229,8 @@ micromamba create -y -p ./.micromamba -f environment.yml
 micromamba run -p ./.micromamba python -m pytest -q --basetemp .vvox-runtime/pytest-temp tests
 ```
 
-See the [development guide](docs/development.md) for the complete workflow.
+See the [development guide](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/development.md) for the complete workflow.
 
 ## License
 
-`vvox` is distributed under the BSD 3-Clause License. See [LICENSE](LICENSE).
+`vvox` is distributed under the BSD 3-Clause License. See [LICENSE](https://github.com/alvinccli/vvox/blob/v0.4.0/LICENSE).

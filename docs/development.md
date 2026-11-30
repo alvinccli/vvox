@@ -219,6 +219,23 @@ Before publishing:
 Publishing, tagging, and pushing are separate release actions and should be
 performed only after these checks pass.
 
+### Publishing to the package indexes
+
+Create a GitHub release for the version tag (for example, `v0.4.0`).
+Attach the verified wheel, source distribution, and a `SHA256SUMS` file
+listing both hashes with the bare distribution filenames. The
+`release.yml` workflow downloads these exact files and checks their hashes.
+
+Configure GitHub Trusted Publishing on TestPyPI and PyPI for repository
+`alvinccli/vvox`, workflow `release.yml`, and the corresponding GitHub
+environment (`testpypi` or `pypi`). For a new project, use a pending
+publisher. [PyPI setup guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
+
+Run the workflow on the release tag with `index=testpypi`. Check the project
+page and install the wheel in a fresh environment. Once those checks pass,
+run the same workflow on the same tag with `index=pypi`, then verify the
+published version and file hashes on PyPI.
+
 ## Generated files
 
 Local environments, build products, caches, test output, generated mesh files,
