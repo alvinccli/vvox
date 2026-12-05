@@ -9,7 +9,7 @@ simulation. Load an STL, OBJ, or 3MF file, or pass a
 - **Repair common mesh defects before voxelizing.** Built-in cleanup merges
   duplicate vertices, removes duplicate or degenerate triangles, and can
   close small holes and correct inconsistent face winding. The optional
-  MeshFix pass can help with larger gaps. [See what changed in the repair report](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#inspect-a-mesh-repair)
+  MeshFix pass can help with larger gaps. [See what changed in the repair report](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#inspect-a-mesh-repair)
 - **Match your simulation or image grid.** Supply the shape, origin, and voxel
   size to align the mask with an existing grid of cubic voxels, or let `vvox`
   fit the grid to the mesh. Use `prepare_mesh` once to reuse the same geometry
@@ -27,7 +27,7 @@ simulation. Load an STL, OBJ, or 3MF file, or pass a
   GTX 1070 Ti was 3.3× as fast as a Ryzen 5 1600X (median of five warm
   calls). Both returned byte-identical dense and sparse outputs.
 
-[Install vvox](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#installation) · [Try the Python example](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#python-quick-start) · [Use the command line](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#command-line)
+[Install vvox](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#installation) · [Try the Python example](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#python-quick-start) · [Use the command line](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#command-line)
 
 ## Voxelizing a sheet gyroid
 
@@ -35,7 +35,7 @@ A thin wall winds through this cube, separating two networks of channels.
 The 3D view and middle slice show the occupied voxels at pitch 1/64.
 The benchmark uses the same 241,824-triangle mesh at each resolution.
 
-![Voxelized sheet gyroid with openings on the cube faces, beside an XY slice showing the thin curved walls between the channels.](https://raw.githubusercontent.com/alvinccli/vvox/v0.4.0/benchmarks/gyroid-preview.png)
+![Voxelized sheet gyroid with openings on the cube faces, beside an XY slice showing the thin curved walls between the channels.](https://raw.githubusercontent.com/alvinccli/vvox/v0.5.0/benchmarks/gyroid-preview.png)
 
 | Pitch | Padded grid | Grid cells | CPU median | CUDA median |
 |---|---:|---:|---:|---:|
@@ -47,7 +47,7 @@ The table reports medians of five warm calls on a Ryzen 5 1600X and a GeForce GT
 1070 Ti. Each call returned packed dense and sparse occupancy to the host.
 Both backends matched the v0.4.0 output hashes at every pitch. At 258³,
 v0.4.0 took 7.97 s on CPU and 2.19 s on CUDA on the same machine.
-[First-call timings, output sizes, and reproduction commands](benchmarks/RESULTS.md#generated-sheet-gyroid)
+[First-call timings, output sizes, and reproduction commands](https://github.com/alvinccli/vvox/blob/v0.5.0/benchmarks/RESULTS.md#generated-sheet-gyroid)
 
 To run the gyroid demo from a checkout, install the CPU backend and run
 
@@ -89,7 +89,7 @@ If open or unbalanced edges remain after standard cleanup, the optional
 basic cleanup directly. The repair report records volume estimates before and
 after each stage. MeshFix results that change estimated volume magnitude by
 more than 1% are rejected when the initial estimate is measurable.
-[Mesh preparation and repair reporting](docs/usage.md#mesh-preparation-and-reuse)
+[Mesh preparation and repair reporting](https://github.com/alvinccli/vvox/blob/v0.5.0/docs/usage.md#mesh-preparation-and-reuse)
 
 To install MeshFix alongside the CPU backend, run
 
@@ -180,7 +180,7 @@ occupancy. Supply the mesh and grid in the same coordinate frame and units.
 In a separate benchmark at the same pitch, the 8,192-triangle torus took
 31.2 ms on CPU and 63.3 ms on CUDA on an auto-fit 130 × 130 × 18 grid
 (five warm calls on the Ryzen 5 1600X and GTX 1070 Ti).
-[Torus preview and timings](benchmarks/RESULTS.md#generated-torus)
+[Torus preview and timings](https://github.com/alvinccli/vvox/blob/v0.5.0/benchmarks/RESULTS.md#generated-torus)
 
 ## Command line
 
@@ -203,17 +203,17 @@ in `metadata.json`. It also writes the requested `dense.npz` and/or
 
 ## Documentation
 
-- The [usage guide](docs/usage.md) covers inputs, grids, backends, outputs,
+- The [usage guide](https://github.com/alvinccli/vvox/blob/v0.5.0/docs/usage.md) covers inputs, grids, backends, outputs,
   CUDA setup and troubleshooting.
-- [Design decisions](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/design.md): architectural choices, tradeoffs, and
+- [Design decisions](https://github.com/alvinccli/vvox/blob/v0.5.0/docs/design.md): architectural choices, tradeoffs, and
   their advantages.
-- The [voxelization semantics](docs/voxelization-semantics.md) define the
+- The [voxelization semantics](https://github.com/alvinccli/vvox/blob/v0.5.0/docs/voxelization-semantics.md) define the
   occupancy and numerical-resolution contract.
-- [Development guide](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/development.md): environment setup, repository
+- [Development guide](https://github.com/alvinccli/vvox/blob/v0.5.0/docs/development.md): environment setup, repository
   structure, testing, benchmarks, and release checks.
-- The [benchmark snapshot](benchmarks/RESULTS.md) gives dated CPU and CUDA
+- The [benchmark snapshot](https://github.com/alvinccli/vvox/blob/v0.5.0/benchmarks/RESULTS.md) gives dated CPU and CUDA
   measurements.
-- [Changelog](https://github.com/alvinccli/vvox/blob/v0.4.0/CHANGELOG.md): versioned user-facing changes and compatibility
+- [Changelog](https://github.com/alvinccli/vvox/blob/v0.5.0/CHANGELOG.md): versioned user-facing changes and compatibility
   notes.
 
 ## Development
@@ -226,8 +226,8 @@ micromamba create -y -p ./.micromamba -f environment.yml
 micromamba run -p ./.micromamba python -m pytest -q --basetemp .vvox-runtime/pytest-temp tests
 ```
 
-See the [development guide](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/development.md) for the complete workflow.
+See the [development guide](https://github.com/alvinccli/vvox/blob/v0.5.0/docs/development.md) for the complete workflow.
 
 ## License
 
-`vvox` is distributed under the BSD 3-Clause License. See [LICENSE](https://github.com/alvinccli/vvox/blob/v0.4.0/LICENSE).
+`vvox` is distributed under the BSD 3-Clause License. See [LICENSE](https://github.com/alvinccli/vvox/blob/v0.5.0/LICENSE).

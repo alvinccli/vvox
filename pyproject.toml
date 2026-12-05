@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vvox"
-version = "0.4.0"
+version = "0.5.0"
 description = "Robust CPU and CUDA mesh voxelizer with built-in 3MF support and repair reporting."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,9 +27,9 @@ dependencies = [
 
 [project.urls]
 Source = "https://github.com/alvinccli/vvox"
-Documentation = "https://github.com/alvinccli/vvox/blob/v0.4.0/docs/usage.md"
+Documentation = "https://github.com/alvinccli/vvox/blob/v0.5.0/docs/usage.md"
 Issues = "https://github.com/alvinccli/vvox/issues"
-Changelog = "https://github.com/alvinccli/vvox/blob/v0.4.0/CHANGELOG.md"
+Changelog = "https://github.com/alvinccli/vvox/blob/v0.5.0/CHANGELOG.md"
 
 [project.optional-dependencies]
 cpu = [
