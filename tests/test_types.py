@@ -92,6 +92,31 @@ def test_sparse_brick_to_dense():
     assert dense[1, 1, 1] == 1
 
 
+def test_unpacking_handles_strides_partial_words_and_clipped_bricks():
+    metadata = GridMetadata((9, 11, 17), (0.0, 0.0, 0.0), 1.0, 0)
+    rng = np.random.default_rng(22)
+    data = rng.integers(0, 2, size=(17, 11, 9), dtype=np.uint8)
+    flat = np.pad(data.ravel(), (0, (-data.size) % 64), constant_values=1)
+    words = np.packbits(flat, bitorder="little").view("<u8")
+    strided = np.empty((len(words), 2), dtype=">u8")
+    strided[:, 0] = words
+    dense = DenseGrid(metadata, strided[:, 0])
+    np.testing.assert_array_equal(dense.to_numpy(order="zyx"), data)
+    np.testing.assert_array_equal(
+        DenseGrid(metadata, np.repeat(words, 2)[::2]).to_numpy(), data.T
+    )
+
+    padded = np.pad(data, ((0, 7), (0, 5), (0, 7)), constant_values=1)
+    bricks = padded.reshape(3, 8, 2, 8, 2, 8).transpose(0, 2, 4, 1, 3, 5)
+    coords = np.argwhere(np.ones((3, 2, 2)))[:, ::-1]
+    brick_words = np.packbits(bricks.reshape(-1, 512), axis=1, bitorder="little").view(
+        "<u8"
+    )
+    sparse = SparseBrickGrid(metadata, 8, coords[::-1], brick_words[::-1])
+    np.testing.assert_array_equal(sparse.to_dense(order="zyx"), data)
+    np.testing.assert_array_equal(sparse.to_dense(), data.T)
+
+
 def test_voxelization_result_to_numpy_uses_available_representation():
     metadata = GridMetadata(
         shape_xyz=(8, 7, 6), origin_xyz=(0.0, 0.0, 0.0), pitch=1.0, padding_voxels=0

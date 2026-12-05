@@ -26,7 +26,7 @@ python benchmarks/benchmark_vvox.py --shape gyroid --extent 2 --pitch 0.0078125 
 python benchmarks/benchmark_vvox.py --shape gyroid --extent 2 --pitch 0.00390625 --prepared --backend cpu
 ```
 
-Measured on 2026-11-29 on Windows with a Ryzen 5 1600X (12 Numba threads)
+Measured on 2026-12-05 on Windows with a Ryzen 5 1600X (12 Numba threads)
 and GeForce GTX 1070 Ti (driver 577.00, CUDA runtime 12.9). The environment
 used Python 3.11.15, NumPy 2.4.6, trimesh 5.0.0, Numba 0.66.0 and
 CuPy 14.1.1. Each combination of pitch and backend ran in a fresh process
@@ -38,23 +38,18 @@ counted occupied voxels and hashed the packed outputs after timing. To
 reproduce the cold-start setup, point `NUMBA_CACHE_DIR`, `CUPY_CACHE_DIR`,
 and `CUDA_CACHE_PATH` at empty directories for each command.
 
-| Pitch | Padded grid | Backend | First call (s) | Warm median (s) | Warm min–max (s) |
-|---|---:|---|---:|---:|---:|
-| 1/64 | 130³ | CPU | 42.4 | 8.91 | 8.65–9.03 |
-| 1/64 | 130³ | CUDA | 42.6 | 4.04 | 3.97–4.22 |
-| 1/128 | 258³ | CPU | 43.3 | 7.97 | 7.88–8.06 |
-| 1/128 | 258³ | CUDA | 34.8 | 2.19 | 2.13–2.44 |
-| 1/256 | 514³ | CPU | 47.3 | 13.28 | 13.20–13.71 |
-| 1/256 | 514³ | CUDA | 32.5 | 4.97 | 4.94–5.01 |
+| Pitch | Padded grid | Backend | First call (s) | Warm median (s) | Warm min–max (s) | v0.4.0 warm median (s) |
+|---|---:|---|---:|---:|---:|---:|
+| 1/64 | 130³ | CPU | 40.5 | 0.77 | 0.71–0.78 | 8.91 |
+| 1/64 | 130³ | CUDA | 28.5 | 0.30 | 0.29–0.30 | 4.04 |
+| 1/128 | 258³ | CPU | 43.1 | 1.43 | 1.34–1.54 | 7.97 |
+| 1/128 | 258³ | CUDA | 30.0 | 0.44 | 0.43–0.48 | 2.19 |
+| 1/256 | 514³ | CPU | 45.8 | 4.82 | 4.66–5.08 | 13.28 |
+| 1/256 | 514³ | CUDA | 32.8 | 1.44 | 1.40–1.72 | 4.97 |
 
-Five GPU-utilization samples taken before each process ranged from 1% to 22%
-across the sweep. Windows GPU-engine samples taken about every two seconds
-during each run reported at most 0.9% CUDA utilization for any other process.
-The 130³ baseline was remeasured alongside the finer grids. The earlier 130³
-run recorded warm medians of 9.31 s on CPU and 3.90 s on CUDA.
-
-The CPU and CUDA SHA-256 digests matched at every pitch for both the packed
-dense words and the sparse brick coordinates and words.
+The last column gives the November 29 reference measurements on the same
+machine. At every pitch, both backends matched the v0.4.0 SHA-256 digests
+for the dense words and the combined sparse brick coordinates and words.
 
 ### Gyroid timing breakdown
 
@@ -69,8 +64,12 @@ needs exact arithmetic.
 | 1/256 | 10,569 / 10,571 | 86 / 86 |
 
 Each ray gets its candidate triangles from a tile of 16 × 16 columns.
-Halving the pitch gives each tile one-quarter of its previous area in the
-XY plane. In a separate CPU pass, the average number of candidates per ray
+Before doing rational arithmetic, the exact resolver now skips triangles
+whose projected bounding box misses the voxel center. The inclusive bounds
+retain edge hits and vertical faces.
+
+The following profile describes v0.4.0, which sent every candidate in the tile
+to the rational evaluator. In a separate CPU pass, the average number of candidates per ray
 fell from 4,139 at 130³ to 1,256 at 258³ and 419 at 514³.
 The 18 rays that needed exact arithmetic at 130³ averaged 2,208 triangle
 checks each. The 23 such rays at 258³ averaged 875, bringing the total
@@ -117,6 +116,31 @@ middle_xy = occupancy[:, :, occupancy.shape[2] // 2]
 print(int(middle_xy.sum()))  # 5,152 occupied voxels in the central slice
 ```
 
+## Fixed-grid validation, voxelization and NumPy expansion
+
+On December 5, each checkout also ran the call sequence used by a downstream
+adapter. The timer started with `validate_prepared_mesh`, included
+`voxelize_mesh_on_grid` with dense output, and stopped after
+`DenseGrid.to_numpy()`. Each number is one call with warm kernels. Mesh
+loading, construction of the input `MeshArrays`, and hashing were outside
+the timer. The 256³ grid had origin `(-10, -10, -10)` and pitch `20/256`.
+Each mesh was centered at its bounding-box midpoint and scaled to a longest
+extent of 18.
+
+| Mesh | Triangles | Backend | v0.4.0 (s) | Updated (s) |
+|---|---:|---|---:|---:|
+| Screwdriver STL | 4,854 | CPU | 7.91 | 0.64 |
+| Screwdriver STL | 4,854 | CUDA | 7.73 | 0.64 |
+| Icosphere, 8 subdivisions | 1,310,720 | CPU | 56.32 | 4.82 |
+| Icosphere, 8 subdivisions | 1,310,720 | CUDA | 20.48 | 3.16 |
+
+On the icosphere, validation accounted for 2.19 s of the updated CPU call
+and 2.51 s of the CUDA call. A separate comparison on the same grid matched
+v0.4.0's dense words, sparse brick coordinates, sparse words and expanded
+dense bytes for the box, icosphere and eight STL files on both backends.
+The bear and Thinker also passed basic cleanup and validation. The Thinker
+retained one edge with balanced incidence across more than two faces.
+
 ## Generated torus
 
 ![Occupied voxels form a hollow torus. The middle XY slice shows a solid ring around an empty center.](torus-preview.png)
@@ -135,7 +159,7 @@ python benchmarks/benchmark_vvox.py --shape torus --extent 2 --prepared --pitch 
 python benchmarks/benchmark_vvox.py --shape torus --extent 2 --prepared --pitch 0.0078125 --backend cuda
 ```
 
-Measured on 2026-11-28 on Windows with a Ryzen 5 1600X (12 Numba threads)
+Measured on 2026-12-05 on Windows with a Ryzen 5 1600X (12 Numba threads)
 and a GeForce GTX 1070 Ti (driver 577.00, CUDA runtime 12.9). The environment
 used Python 3.11.15, NumPy 2.4.6, trimesh 5.0.0, Numba 0.66.0 and CuPy
 14.1.1. Each row used a fresh process and fresh compilation-cache directories.
@@ -144,12 +168,19 @@ voxelized the prepared mesh on an automatically fitted grid with one voxel of
 padding per side and returned dense and sparse arrays to the host. Warm times
 cover the five calls after the first.
 
-| Pitch | Grid (XYZ) | Backend | First call (s) | Warm median (ms) | Warm min–max (ms) |
-|---|---|---|---:|---:|---:|
-| 1/64 | 130 × 130 × 18 | CPU | 42.1 | 278.7 | 260.6–304.5 |
-| 1/64 | 130 × 130 × 18 | CUDA | 38.6 | 13.5 | 12.8–116.6 |
-| 1/128 | 258 × 258 × 34 | CPU | 38.3 | 403.7 | 400.4–430.6 |
-| 1/128 | 258 × 258 × 34 | CUDA | 31.5 | 145.5 | 132.5–161.2 |
+| Pitch | Grid (XYZ) | Backend | First call (s) | Warm median (ms) | Warm min–max (ms) | v0.4.0 warm median (ms) |
+|---|---|---|---:|---:|---:|---:|
+| 1/64 | 130 × 130 × 18 | CPU | 40.7 | 31.2 | 29.2–37.9 | 278.7 |
+| 1/64 | 130 × 130 × 18 | CUDA | 31.6 | 63.3 | 49.2–103.5 | 13.5 |
+| 1/128 | 258 × 258 × 34 | CPU | 39.9 | 115.4 | 79.8–159.4 | 403.7 |
+| 1/128 | 258 × 258 × 34 | CUDA | 29.1 | 66.4 | 65.3–67.4 | 145.5 |
+
+The November 28 v0.4.0 reference was faster on the coarse CUDA torus.
+Its five warm calls ranged from 12.8 to 116.6 ms. The output hashes matched
+the reference in all four cases. In a same-day CUDA comparison with three
+warmups and 15 measured calls, v0.4.0 and the updated code took 64.5 and
+62.6 ms respectively on the coarse torus, and 63.4 and 65.7 ms on the fine
+torus.
 
 Both backends filled 70,888 voxels at the coarser pitch and 563,464 at the
 finer pitch. At each pitch their SHA-256 digests matched for both the packed

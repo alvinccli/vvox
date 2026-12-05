@@ -193,6 +193,118 @@ def test_validate_prepared_mesh_rejects_cleanup_needing_input() -> None:
     assert "duplicate_faces" in exc_info.value.repair_report.remaining_issues
 
 
+def test_cleanup_cancels_opposite_fins_and_keeps_the_net_face_orientation():
+    box = trimesh.creation.box()
+    a, b, c = box.faces[0]
+    tip = len(box.vertices)
+    vertices = np.vstack((box.vertices, [[2.0, 2.0, 2.0]]))
+    faces = np.vstack((box.faces, [b, c, a], [b, a, c], [a, b, tip], [b, a, tip]))
+    prepared = prepare_mesh(MeshArrays(vertices, faces), repair=False)
+    np.testing.assert_array_equal(prepared.vertices, box.vertices)
+    np.testing.assert_array_equal(prepared.faces, box.faces)
+    assert prepared.repair_report.final.watertight
+    validate_prepared_mesh(prepared.to_mesh_arrays())
+
+
+def test_closed_boxes_can_share_an_edge_without_meshfix():
+    first = trimesh.creation.box()
+    second = first.copy().apply_translation((1.0, 1.0, 0.0))
+    prepared = prepare_mesh(trimesh.util.concatenate((first, second)))
+    report = prepared.repair_report
+    assert report.final.closed_for_winding and not report.final.watertight
+    assert report.final.nonmanifold_edge_count == 1
+    assert report.final.signed_volume == pytest.approx(2.0)
+    assert not report.attempted_repair
+    validated = validate_prepared_mesh(prepared.to_mesh_arrays())
+    np.testing.assert_array_equal(validated.faces, prepared.faces)
+
+
+def test_an_isolated_opposite_face_pair_leaves_no_repairable_surface():
+    mesh = MeshArrays(
+        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [(0, 1, 2), (2, 1, 0)]
+    )
+    with pytest.raises(InvalidMeshError) as error:
+        prepare_mesh(mesh)
+    report = error.value.repair_report
+    assert report.final.face_count == 0
+    assert not report.attempted_repair and not report.repair_succeeded
+
+
+def test_even_edge_incidence_requires_equal_forward_and_reverse_uses():
+    # Four disks meet at each rim edge. Three run in one direction.
+    vertices = [(0, 0, 0), (1, 0, 0), (0, 1, 0)] + [
+        (0.25, 0.25, z) for z in (1, 2, 3, -1)
+    ]
+    faces = [
+        [a, b, tip] if tip < 6 else [b, a, tip]
+        for tip in range(3, 7)
+        for a, b in ((0, 1), (1, 2), (2, 0))
+    ]
+    with pytest.raises(InvalidMeshError) as error:
+        validate_prepared_mesh(MeshArrays(vertices, faces))
+    final = error.value.repair_report.final
+    assert final.boundary_edge_count == 0 and final.nonmanifold_edge_count == 3
+    assert not final.winding_consistent
+
+
+@pytest.mark.parametrize("scale", [1e-6, 1.0, 1e3])
+def test_corner_welding_and_small_faces_are_unit_invariant(scale):
+    vertices = trimesh.creation.box().triangles.reshape(-1, 3).copy()
+    vertices += np.random.default_rng(13).uniform(-1e-9, 1e-9, vertices.shape)
+    faces = np.arange(len(vertices)).reshape(-1, 3)
+    prepared = prepare_mesh(MeshArrays(vertices * scale, faces), repair=False)
+    assert len(prepared.vertices) == 8 and len(prepared.faces) == 12
+    assert prepared.repair_report.final.signed_volume / scale**3 == pytest.approx(1.0)
+    validate_prepared_mesh(prepared.to_mesh_arrays())
+
+
+def test_hole_filling_rejects_double_sided_caps_on_disjoint_triangles():
+    torus = trimesh.creation.torus(
+        major_radius=3.0, minor_radius=1.0, major_sections=8, minor_sections=6
+    )
+    vertices = torus.triangles.reshape(-1, 3).copy()
+    vertices += np.random.default_rng(17).normal(0.0, 1e-4, vertices.shape)
+    with pytest.raises(InvalidMeshError) as error:
+        prepare_mesh(
+            MeshArrays(vertices, np.arange(len(vertices)).reshape(-1, 3)), repair=False
+        )
+    report = error.value.repair_report
+    assert report.final.duplicate_face_count or report.final.boundary_edge_count
+    assert not report.repair_succeeded
+
+
+@pytest.mark.parametrize("factor", [1.0, 0.98])
+def test_meshfix_checks_volume_against_a_planar_missing_cap(monkeypatch, factor):
+    solid = trimesh.creation.cylinder(radius=1.0, height=2.0, sections=12)
+    solid.apply_translation((100.0, -50.0, 120.0))
+    opened = solid.copy()
+    opened.update_faces(opened.face_normals[:, 2] < 0.99)
+    candidate = solid.copy()
+    candidate.apply_scale(factor)
+    monkeypatch.setattr(mesh_module, "_apply_meshfix", lambda *_: candidate)
+    if factor == 1.0:
+        report = prepare_mesh(opened).repair_report
+        assert report.repair_succeeded
+    else:
+        with pytest.raises(
+            InvalidMeshError, match="MeshFix changed the estimated volume"
+        ) as error:
+            prepare_mesh(opened)
+        report = error.value.repair_report
+        assert not report.repair_succeeded
+    assert report.attempted_repair
+    assert report.to_dict()["volume_change_fraction"] == pytest.approx(factor**3 - 1.0)
+
+
+def test_oppositely_wound_closed_parts_can_have_zero_total_signed_volume():
+    first = trimesh.creation.box()
+    second = first.copy().apply_translation((3.0, 0.0, 0.0))
+    second.invert()
+    prepared = prepare_mesh(trimesh.util.concatenate((first, second)), repair=False)
+    assert prepared.repair_report.final.signed_volume == pytest.approx(0.0)
+    assert prepared.repair_report.final.component_count == 2
+
+
 def test_load_mesh_rejects_scene_input():
     scene = trimesh.Scene(trimesh.creation.box())
 
@@ -200,7 +312,10 @@ def test_load_mesh_rejects_scene_input():
         load_mesh(scene)
 
 
-def test_load_mesh_preserves_watertight_disconnected_components(monkeypatch):
+@pytest.mark.parametrize("multi_solid_ascii", [False, True])
+def test_load_mesh_preserves_watertight_disconnected_components(
+    monkeypatch, multi_solid_ascii
+):
     work = Path(".vvox-runtime/test-mesh-components")
     work.mkdir(parents=True, exist_ok=True)
     lower = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
@@ -209,7 +324,13 @@ def test_load_mesh_preserves_watertight_disconnected_components(monkeypatch):
     upper.apply_translation((0.0, 0.0, 1.0))
     combined = trimesh.util.concatenate((lower, upper))
     mesh_path = work / "two-boxes.stl"
-    combined.export(mesh_path)
+    if multi_solid_ascii:
+        mesh_path.write_text(
+            "\n".join(part.export(file_type="stl_ascii") for part in (lower, upper)),
+            encoding="ascii",
+        )
+    else:
+        combined.export(mesh_path)
 
     def fail_meshfix(*args, **kwargs):
         raise AssertionError(

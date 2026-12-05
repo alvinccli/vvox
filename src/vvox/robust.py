@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from fractions import Fraction
 from functools import lru_cache
+from itertools import chain
 from math import ceil, floor
 
 import numpy as np
@@ -180,14 +181,27 @@ def exact_column_intervals(
     """Evaluate one +Z ray using exact rationals of canonical float32 inputs."""
 
     triangles = np.asarray(triangles_voxel, dtype=np.float32)
-    ids = range(len(triangles)) if triangle_ids is None else triangle_ids
     px = Fraction(2 * int(x) + 1, 2)
     py = Fraction(2 * int(y) + 1, 2)
     events: list[tuple[Fraction, int]] = []
     boundary_intervals: list[Interval] = []
 
-    for triangle_id in ids:
-        triangle = triangles[int(triangle_id)]
+    candidates = (
+        triangles
+        if triangle_ids is None
+        else triangles[np.asarray(triangle_ids, dtype=np.intp)]
+    )
+    # Inclusive bounds retain vertical faces, projected points and edge hits.
+    # Compare in float64 to represent the half-integer center on large grids.
+    xs, ys = candidates[:, :, 0], candidates[:, :, 1]
+    cx, cy = np.float64(float(px)), np.float64(float(py))
+    inside = (
+        (xs.min(axis=1) <= cx)
+        & (xs.max(axis=1) >= cx)
+        & (ys.min(axis=1) <= cy)
+        & (ys.max(axis=1) >= cy)
+    )
+    for triangle in candidates[inside]:
         values = [Fraction.from_float(float(value)) for value in triangle.reshape(-1)]
         x0, y0, z0, x1, y1, z1, x2, y2, z2 = values
         area = _orient2d_exact(x0, y0, x1, y1, x2, y2)
@@ -244,97 +258,93 @@ def resolve_columns_robustly(
     column_indices: Iterable[int],
     shape_xyz: tuple[int, int, int],
     candidate_ids_by_column: dict[int, np.ndarray] | None = None,
+    *,
+    tile_candidates: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> tuple[dict[int, list[Interval]], int, int]:
-    """Resolve flagged columns with float64 and then the exact oracle."""
+    """Resolve flagged columns with float64 and then the exact oracle.
+
+    The backends pass tile offsets, sorted triangle IDs, and one tile index
+    per flagged column. Columns in a tile share the same candidate storage.
+    """
 
     nx, _ny, nz = shape_xyz
     resolved: dict[int, list[Interval]] = {}
     float64_resolved = 0
     exact_resolved = 0
-    columns = np.asarray(tuple(int(value) for value in column_indices), dtype=np.int32)
+    columns = (
+        np.asarray(column_indices, dtype=np.int32)
+        if isinstance(column_indices, np.ndarray)
+        else np.fromiter(column_indices, dtype=np.int32)
+    )
     if not len(columns):
         return resolved, float64_resolved, exact_resolved
 
+    if tile_candidates is not None:
+        offsets, ids, tiles = tile_candidates
+        begins, ends = offsets[tiles], offsets[tiles + 1]
+    elif candidate_ids_by_column is None:
+        ids = np.arange(len(triangles_voxel), dtype=np.int32)
+        begins = np.zeros(len(columns), dtype=np.int64)
+        ends = np.full(len(columns), len(ids), dtype=np.int64)
+    else:
+        arrays = [candidate_ids_by_column[int(column)] for column in columns]
+        offsets = np.zeros(len(columns) + 1, dtype=np.int64)
+        np.cumsum([len(array) for array in arrays], out=offsets[1:])
+        begins, ends = offsets[:-1], offsets[1:]
+        ids = np.concatenate(arrays).astype(np.int32, copy=False)
+
     compiled = _compiled_float64_batch()
     if compiled is not None:
-        candidate_offsets, candidate_ids = _candidate_csr(
-            columns, len(triangles_voxel), candidate_ids_by_column
-        )
         occupancy, residuals = compiled(
             np.ascontiguousarray(triangles_voxel, dtype=np.float32),
             columns,
-            candidate_offsets,
-            candidate_ids,
+            begins,
+            ends,
+            ids,
             int(nx),
             int(nz),
         )
-        for row, column_value in enumerate(columns):
-            column = int(column_value)
-            if residuals[row] == 0:
-                resolved[column] = _runs_from_occupancy(occupancy[row])
-                float64_resolved += 1
-                continue
-            triangle_ids = (
-                None
-                if candidate_ids_by_column is None
-                else candidate_ids_by_column[column]
-            )
-            x = column % nx
-            y = column // nx
-            resolved[column] = exact_column_intervals(
-                triangles_voxel, x, y, nz, triangle_ids
-            )
-            exact_resolved += 1
-        return resolved, float64_resolved, exact_resolved
-
-    for column in columns:
-        column = int(column)
-        triangle_ids = (
-            None if candidate_ids_by_column is None else candidate_ids_by_column[column]
-        )
+    for row, column_value in enumerate(columns):
+        column = int(column_value)
+        triangle_ids = ids[begins[row] : ends[row]]
         x = column % nx
         y = column // nx
-        intervals, residual = column_intervals_float64(
-            triangles_voxel, x, y, nz, triangle_ids
-        )
-        if residual == UncertaintyReason.NONE:
-            float64_resolved += 1
+        if compiled is None:
+            intervals, residual = column_intervals_float64(
+                triangles_voxel, x, y, nz, triangle_ids
+            )
         else:
+            residual = residuals[row]
+            intervals = _runs_from_occupancy(occupancy[row]) if residual == 0 else []
+        if residual:
             intervals = exact_column_intervals(triangles_voxel, x, y, nz, triangle_ids)
             exact_resolved += 1
+        else:
+            float64_resolved += 1
         resolved[column] = intervals
     return resolved, float64_resolved, exact_resolved
 
 
-def _candidate_csr(
-    columns: np.ndarray,
-    triangle_count: int,
-    candidate_ids_by_column: dict[int, np.ndarray] | None,
-) -> tuple[np.ndarray, np.ndarray]:
-    offsets = np.zeros(len(columns) + 1, dtype=np.int64)
-    if candidate_ids_by_column is None:
-        offsets[1:] = np.arange(1, len(columns) + 1, dtype=np.int64) * triangle_count
-        return offsets, np.tile(np.arange(triangle_count, dtype=np.int32), len(columns))
-    arrays = []
-    for row, value in enumerate(columns):
-        candidates = np.asarray(candidate_ids_by_column[int(value)], dtype=np.int32)
-        arrays.append(candidates)
-        offsets[row + 1] = offsets[row] + len(candidates)
-    ids = np.concatenate(arrays) if arrays else np.empty(0, dtype=np.int32)
-    return offsets, np.ascontiguousarray(ids, dtype=np.int32)
-
-
 def _runs_from_occupancy(values: np.ndarray) -> list[Interval]:
-    intervals: list[Interval] = []
-    start = -1
-    for index, value in enumerate(values):
-        if value and start < 0:
-            start = index
-        if start >= 0 and (not value or index == len(values) - 1):
-            end = index if value and index == len(values) - 1 else index - 1
-            intervals.append((start, end))
-            start = -1
-    return intervals
+    transitions = np.flatnonzero(
+        np.diff(values, prepend=np.uint8(0), append=np.uint8(0))
+    )
+    return list(zip(transitions[::2].tolist(), (transitions[1::2] - 1).tolist()))
+
+
+def pack_overrides(
+    overrides: dict[int, list[Interval]],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Pack resolved columns in ascending order for both backends."""
+    ordered = sorted(overrides)
+    groups = [overrides[column] for column in ordered]
+    offsets = np.zeros(len(groups) + 1, dtype=np.int64)
+    np.cumsum([len(group) for group in groups], out=offsets[1:])
+    intervals = np.asarray(list(chain.from_iterable(groups)), dtype=np.int32).reshape(
+        -1, 2
+    )
+    starts, ends = np.ascontiguousarray(intervals.T)
+    return np.asarray(ordered, dtype=np.int32), offsets, starts, ends
 
 
 @lru_cache(maxsize=1)
@@ -396,7 +406,7 @@ def _compiled_float64_batch():
         return px == triangle[0, 0] and py == triangle[0, 1]
 
     @numba.njit(parallel=True, cache=True, fastmath=False)
-    def resolve_batch(triangles32, columns, offsets, candidate_ids, nx, nz):
+    def resolve_batch(triangles32, columns, begins, ends, candidate_ids, nx, nz):
         occupancy = np.zeros((len(columns), nz), dtype=np.uint8)
         residuals = np.zeros(len(columns), dtype=np.uint32)
         eps = np.finfo(np.float64).eps
@@ -406,8 +416,8 @@ def _compiled_float64_batch():
             column = int(columns[row])
             px = float(column % nx) + 0.5
             py = float(column // nx) + 0.5
-            begin = offsets[row]
-            end = offsets[row + 1]
+            begin = begins[row]
+            end = ends[row]
             depths = np.empty(end - begin, dtype=np.float64)
             contributions = np.empty(end - begin, dtype=np.int8)
             errors = np.empty(end - begin, dtype=np.float64)

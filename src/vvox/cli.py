@@ -87,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     voxelize_parser.add_argument(
         "--no-repair",
         action="store_true",
-        help="Disable mesh repair and require the input mesh to be valid.",
+        help="Use basic cleanup only and skip advanced MeshFix repair.",
     )
     return parser
 

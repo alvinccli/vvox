@@ -7,7 +7,7 @@ import numpy as np
 
 from vvox.backends.base import BackendResult
 from vvox.errors import MissingDependencyError
-from vvox.robust import resolve_columns_robustly
+from vvox.robust import pack_overrides, resolve_columns_robustly
 from vvox.semantics import (
     BRICK_SIZE,
     SEMANTICS_VERSION,
@@ -130,11 +130,11 @@ class CpuBackend:
         )
 
         flagged = np.flatnonzero(uncertainty).astype(np.int32)
-        candidate_map = _candidate_map(
-            flagged, tile_offsets, tile_triangle_ids, column_tile_ids
-        )
         overrides, float64_resolved, exact_resolved = resolve_columns_robustly(
-            triangles, flagged, metadata.shape_xyz, candidate_map
+            triangles,
+            flagged,
+            metadata.shape_xyz,
+            tile_candidates=(tile_offsets, tile_triangle_ids, column_tile_ids[flagged]),
         )
         final_offsets, final_starts, final_ends = _replace_intervals(
             column_count,
@@ -199,30 +199,13 @@ def _build_tile_candidates(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     tile_nx = (nx + TILE_SIZE - 1) // TILE_SIZE
     tile_ny = (ny + TILE_SIZE - 1) // TILE_SIZE
-    tile_count = tile_nx * tile_ny
-    bins: list[list[int]] = [[] for _ in range(tile_count)]
-    for triangle_id, triangle in enumerate(triangles):
-        projected = triangle[:, :2]
-        minimum = np.floor(projected.min(axis=0) / TILE_SIZE).astype(np.int64)
-        maximum = np.floor(projected.max(axis=0) / TILE_SIZE).astype(np.int64)
-        if maximum[0] < 0 or maximum[1] < 0:
-            continue
-        if minimum[0] >= tile_nx or minimum[1] >= tile_ny:
-            continue
-        min_x = max(int(minimum[0]), 0)
-        min_y = max(int(minimum[1]), 0)
-        max_x = min(int(maximum[0]), tile_nx - 1)
-        max_y = min(int(maximum[1]), tile_ny - 1)
-        for tile_y in range(min_y, max_y + 1):
-            for tile_x in range(min_x, max_x + 1):
-                bins[tile_x + tile_nx * tile_y].append(triangle_id)
-
-    offsets = np.zeros(tile_count + 1, dtype=np.int64)
-    for index, values in enumerate(bins):
-        offsets[index + 1] = offsets[index] + len(values)
-    triangle_ids = np.empty(int(offsets[-1]), dtype=np.int32)
-    for index, values in enumerate(bins):
-        triangle_ids[offsets[index] : offsets[index + 1]] = values
+    projected = triangles[:, :, :2]
+    tile_shape = np.array([tile_nx, tile_ny])
+    minimum = np.clip(np.floor(projected.min(axis=1) / TILE_SIZE), 0, tile_shape)
+    maximum = np.clip(np.floor(projected.max(axis=1) / TILE_SIZE), -1, tile_shape - 1)
+    offsets, triangle_ids = _numba_kernels()["bin_triangles"](
+        minimum.astype(np.int64), maximum.astype(np.int64), tile_nx, tile_ny
+    )
 
     columns = np.arange(nx * ny, dtype=np.int64)
     x = columns % nx
@@ -238,47 +221,26 @@ def _replace_intervals(
     ends: np.ndarray,
     overrides: dict[int, list[tuple[int, int]]],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    counts = np.diff(offsets).astype(np.int64, copy=True)
-    for column, intervals in overrides.items():
-        counts[column] = len(intervals)
+    if not overrides:
+        return offsets, starts, ends
+    columns, replacement_offsets, replacement_starts, replacement_ends = pack_overrides(
+        overrides
+    )
+    original_counts = np.diff(offsets)
+    counts = original_counts.copy()
+    counts[columns] = np.diff(replacement_offsets)
     final_offsets = np.empty(column_count + 1, dtype=np.int64)
     final_offsets[0] = 0
     np.cumsum(counts, out=final_offsets[1:])
     final_starts = np.empty(int(final_offsets[-1]), dtype=np.int32)
     final_ends = np.empty(int(final_offsets[-1]), dtype=np.int32)
-    for column in range(column_count):
-        destination = int(final_offsets[column])
-        if column in overrides:
-            intervals = overrides[column]
-            if intervals:
-                values = np.asarray(intervals, dtype=np.int32)
-                final_starts[destination : destination + len(intervals)] = values[:, 0]
-                final_ends[destination : destination + len(intervals)] = values[:, 1]
-            continue
-        source_begin = int(offsets[column])
-        source_end = int(offsets[column + 1])
-        count = source_end - source_begin
-        final_starts[destination : destination + count] = starts[
-            source_begin:source_end
-        ]
-        final_ends[destination : destination + count] = ends[source_begin:source_end]
+    replaced = np.zeros(column_count, dtype=bool)
+    replaced[columns] = True
+    keep = np.repeat(~replaced, original_counts)
+    insert = np.repeat(replaced, counts)
+    final_starts[~insert], final_ends[~insert] = starts[keep], ends[keep]
+    final_starts[insert], final_ends[insert] = replacement_starts, replacement_ends
     return final_offsets, final_starts, final_ends
-
-
-def _candidate_map(
-    columns: np.ndarray,
-    tile_offsets: np.ndarray,
-    tile_triangle_ids: np.ndarray,
-    column_tile_ids: np.ndarray,
-) -> dict[int, np.ndarray]:
-    candidates: dict[int, np.ndarray] = {}
-    for value in columns:
-        column = int(value)
-        tile = int(column_tile_ids[column])
-        begin = int(tile_offsets[tile])
-        end = int(tile_offsets[tile + 1])
-        candidates[column] = tile_triangle_ids[begin:end]
-    return candidates
 
 
 def _reason_counts(flags: np.ndarray) -> tuple[tuple[str, int], ...]:
@@ -303,6 +265,27 @@ def _numba_kernels():
     coincident_flag = np.uint32(int(UncertaintyReason.COINCIDENT_CROSSING))
     winding_flag = np.uint32(int(UncertaintyReason.WINDING_STATE))
     range_flag = np.uint32(int(UncertaintyReason.OUT_OF_RANGE))
+
+    @njit(cache=True)
+    def bin_triangles(minimum, maximum, tile_nx, tile_ny):
+        counts = np.zeros(tile_nx * tile_ny, dtype=np.int64)
+        for index in range(len(minimum)):
+            for y in range(minimum[index, 1], maximum[index, 1] + 1):
+                for x in range(minimum[index, 0], maximum[index, 0] + 1):
+                    counts[y * tile_nx + x] += 1
+
+        offsets = np.empty(len(counts) + 1, dtype=np.int64)
+        offsets[0] = 0
+        offsets[1:] = np.cumsum(counts)
+        cursors = offsets[:-1].copy()
+        ids = np.empty(offsets[-1], dtype=np.int32)
+        for index in range(len(minimum)):
+            for y in range(minimum[index, 1], maximum[index, 1] + 1):
+                for x in range(minimum[index, 0], maximum[index, 0] + 1):
+                    tile = y * tile_nx + x
+                    ids[cursors[tile]] = index
+                    cursors[tile] += 1
+        return offsets, ids
 
     @njit(inline="always")
     def orient(ax, ay, bx, by, cx, cy):
@@ -644,6 +627,7 @@ def _numba_kernels():
         return coords, words
 
     return {
+        "bin_triangles": bin_triangles,
         "count_events": count_events,
         "write_events": write_events,
         "mark_event_uncertainty": mark_event_uncertainty,

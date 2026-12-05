@@ -78,6 +78,26 @@ class MeshInspection:
     broken_face_count: int
     watertight: bool
     winding_consistent: bool
+    signed_volume: float | None = None
+    volume_reference_xyz: tuple[float, float, float] | None = None
+
+    @property
+    def closed_for_winding(self) -> bool:
+        """Every edge has equal forward and reverse incidence."""
+        return (
+            self.face_count > 0
+            and self.boundary_edge_count == 0
+            and self.winding_consistent
+        )
+
+    @property
+    def valid_for_voxelization(self) -> bool:
+        return (
+            self.closed_for_winding
+            and self.degenerate_face_count == 0
+            and self.duplicate_face_count == 0
+            and self.broken_face_count == 0
+        )
 
     @property
     def issues(self) -> tuple[str, ...]:
@@ -112,6 +132,11 @@ class MeshInspection:
             "broken_face_count": self.broken_face_count,
             "watertight": self.watertight,
             "winding_consistent": self.winding_consistent,
+            "closed_for_winding": self.closed_for_winding,
+            "signed_volume": self.signed_volume,
+            "volume_reference_xyz": list(self.volume_reference_xyz)
+            if self.volume_reference_xyz is not None
+            else None,
             "issues": list(self.issues),
         }
 
@@ -140,6 +165,13 @@ class MeshRepairReport:
     repair_succeeded: bool
     actions: tuple[MeshRepairAction, ...] = ()
     notes: tuple[str, ...] = ()
+
+    @property
+    def volume_change_fraction(self) -> float | None:
+        before, after = self.initial.signed_volume, self.final.signed_volume
+        if before is None or before == 0 or after is None:
+            return None
+        return (abs(after) - abs(before)) / abs(before)
 
     @property
     def issues_found(self) -> tuple[str, ...]:
@@ -197,6 +229,7 @@ class MeshRepairReport:
             "attempted_repair": self.attempted_repair,
             "repair_backend": self.repair_backend,
             "repair_succeeded": self.repair_succeeded,
+            "volume_change_fraction": self.volume_change_fraction,
             "issues_found": list(self.issues_found),
             "fixed_issues": list(self.fixed_issues),
             "remaining_issues": list(self.remaining_issues),
@@ -279,9 +312,10 @@ class DenseGrid:
 
         nx, ny, nz = self.metadata.shape_xyz
         voxel_count = self.metadata.voxel_count
-        bit_indices = np.arange(voxel_count, dtype=np.uint64)
-        words = self.packed_bits[(bit_indices >> 6).astype(np.int64)]
-        bits = ((words >> (bit_indices & 63)) & 1).astype(np.uint8)
+        if self.packed_bits.size * 64 < voxel_count:
+            raise ValueError("Packed dense grid has too few words for its shape")
+        words = np.ascontiguousarray(self.packed_bits, dtype="<u8")
+        bits = np.unpackbits(words.view(np.uint8), count=voxel_count, bitorder="little")
         dense_zyx = bits.reshape((nz, ny, nx))
         if order == "zyx":
             return dense_zyx
@@ -311,23 +345,21 @@ class SparseBrickGrid:
         """Expand sparse bricks, using ``(x, y, z)`` order by default."""
 
         nx, ny, nz = self.metadata.shape_xyz
-        dense = np.zeros((nz, ny, nx), dtype=np.uint8)
-        brick_size = self.brick_size
-        for brick_idx, coord in enumerate(self.brick_coords):
-            bx, by, bz = [int(v) for v in coord]
-            words = self.brick_words[brick_idx]
-            bit_indices = np.arange(512, dtype=np.uint16)
-            values = (
-                (words[(bit_indices >> 6).astype(np.int64)] >> (bit_indices & 63)) & 1
-            ).astype(np.uint8)
-            brick = values.reshape((brick_size, brick_size, brick_size))
-            x0 = bx * brick_size
-            y0 = by * brick_size
-            z0 = bz * brick_size
-            z1 = min(z0 + brick_size, nz)
-            y1 = min(y0 + brick_size, ny)
-            x1 = min(x0 + brick_size, nx)
-            dense[z0:z1, y0:y1, x0:x1] = brick[: z1 - z0, : y1 - y0, : x1 - x0]
+        if self.brick_size != 8:
+            raise ValueError("Sparse brick words require a brick size of 8")
+        packed = np.zeros((nz, ny, (nx + 7) // 8), dtype=np.uint8)
+        # Each byte holds one eight-voxel X row. Scatter the same row of all
+        # bricks together, clipping the final partial brick along each axis.
+        rows = np.ascontiguousarray(self.brick_words, dtype="<u8").view(np.uint8)
+        rows = rows.reshape(-1, 8, 8)
+        bx, by, bz = self.brick_coords.astype(np.intp, copy=False).T
+        for dz in range(min(nz, 8)):
+            z = bz * 8 + dz
+            for dy in range(min(ny, 8)):
+                y = by * 8 + dy
+                valid = (z < nz) & (y < ny)
+                packed[z[valid], y[valid], bx[valid]] = rows[valid, dz, dy]
+        dense = np.unpackbits(packed, axis=2, count=nx, bitorder="little")
         if order == "zyx":
             return dense
         if order == "xyz":

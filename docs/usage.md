@@ -70,6 +70,13 @@ Preparation normalizes imported geometry, removes safe topology defects, checks
 watertightness and winding, and optionally attempts advanced repair. Its
 structured report records what was observed and changed.
 
+Vertex welding uses a rounding grid anchored at the mesh minimum, with spacing
+of `1e-8` times the largest axis extent. The first vertex in each cell supplies
+the coordinates. Same-facing duplicate triangles reduce to one copy.
+Opposite-facing copies cancel in pairs. Solids can share an edge when the
+incident faces use it equally in both directions. The report records the edge
+count and sets `final.closed_for_winding` for a closed oriented surface.
+
 ```python
 import trimesh
 
@@ -169,6 +176,22 @@ estimated backend working set exceeds a caller-defined host or device budget.
 `result.repair_report` describes input inspection, cleanup actions, optional
 repair, remaining issues, and before/after topology counts.
 
+Each inspection includes a signed volume in the cube of the mesh's length
+unit. `volume_change_fraction` compares the magnitudes of the initial and
+final estimates. Open surfaces have an estimate that depends on the reference
+point. The report gives this point as `volume_reference_xyz`. Preparation
+uses the mean of boundary edge endpoints when present and keeps that reference
+throughout repair. A single planar missing cap contributes zero volume about
+this point. Oppositely wound components can cancel in the total.
+
+Basic hole filling rejects a change greater than 50% in estimated volume
+magnitude for an initially consistently wound surface. MeshFix rejects a
+change greater than 1% relative to the input to that stage. The comparison
+applies when the starting magnitude exceeds the numerical noise floor.
+Preparation also checks the final surface for coincident caps and degenerate
+faces. A rejected repair raises `InvalidMeshError` with the report attached.
+`repair=False` uses basic cleanup alone.
+
 `result.diagnostics` records:
 
 - the selected backend and semantics version;
@@ -213,7 +236,7 @@ Useful options include:
 - `--device INDEX` for CUDA device selection;
 - `--memory-limit-gb N` for an estimated working-memory cap;
 - `--padding-voxels N` in auto-grid mode; and
-- `--no-repair` to require the input to pass without repair.
+- `--no-repair` to accept only meshes that pass basic cleanup.
 
 Run `vvox voxelize --help` for the complete interface. `--shape-xyz` and
 `--origin-xyz` must be supplied together.

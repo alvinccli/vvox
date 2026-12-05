@@ -2,11 +2,14 @@
 
 ## Supported input domain
 
-Guaranteed solid behavior requires a finite, watertight triangle mesh with
-consistent local winding. Multiple closed components are supported. Open,
-nonmanifold, or inconsistent surfaces are repaired or rejected by mesh
-preparation. Self-intersecting surfaces follow the winding rule but are outside
-the guaranteed physical-solid domain.
+The winding rule requires a finite, oriented triangle surface with equal
+forward and reverse uses of every edge. This includes closed components that
+touch along an edge. The inspection reports such edges under
+`nonmanifold_edge_count`. Its `watertight` flag retains the stricter
+two-faces-per-edge definition. `closed_for_winding` reports directed closure.
+Preparation also checks for duplicate and degenerate triangles. Open or
+unbalanced surfaces require repair. Self-intersecting surfaces follow the
+winding rule but are outside the guaranteed physical-solid domain.
 
 World coordinates are transformed as `(world - origin) / pitch` in float64.
 The relative coordinates are then rounded once to canonical float32 values used

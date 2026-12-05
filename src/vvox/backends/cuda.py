@@ -10,6 +10,7 @@ from vvox.backend import (
     use_device,
 )
 from vvox.backends.base import BackendResult
+from vvox.robust import pack_overrides as _pack_overrides
 from vvox.robust import resolve_columns_robustly
 from vvox.semantics import (
     BRICK_SIZE,
@@ -188,11 +189,15 @@ def _voxelize_gpu(
 
     uncertainty_host = cp.asnumpy(uncertainty)
     flagged = np.flatnonzero(uncertainty_host).astype(np.int32)
-    candidate_map = _candidate_map(
-        cp, flagged, tile_offsets, triangle_ids, column_tile_ids
-    )
+    tile_candidates = None
+    if flagged.size:
+        tile_candidates = (
+            cp.asnumpy(tile_offsets),
+            cp.asnumpy(triangle_ids),
+            cp.asnumpy(column_tile_ids[cp.asarray(flagged)]),
+        )
     overrides, float64_resolved, exact_resolved = resolve_columns_robustly(
-        triangles_host, flagged, metadata.shape_xyz, candidate_map
+        triangles_host, flagged, metadata.shape_xyz, tile_candidates=tile_candidates
     )
     override_buffers = tuple(
         cp.asarray(values) for values in _pack_overrides(overrides)
@@ -422,30 +427,6 @@ def _make_sparse(
     )
 
 
-def _pack_overrides(
-    overrides: dict[int, list[tuple[int, int]]],
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Pack resolved columns into deterministic CSR arrays for CUDA kernels."""
-
-    columns = np.asarray(sorted(overrides), dtype=np.int32)
-    offsets = np.zeros(len(columns) + 1, dtype=np.int64)
-    for index, column in enumerate(columns):
-        offsets[index + 1] = offsets[index] + len(overrides[int(column)])
-
-    starts = np.empty(int(offsets[-1]), dtype=np.int32)
-    ends = np.empty(int(offsets[-1]), dtype=np.int32)
-    for index, column in enumerate(columns):
-        intervals = overrides[int(column)]
-        if not intervals:
-            continue
-        begin = int(offsets[index])
-        end = int(offsets[index + 1])
-        values = np.asarray(intervals, dtype=np.int32)
-        starts[begin:end] = values[:, 0]
-        ends[begin:end] = values[:, 1]
-    return columns, offsets, starts, ends
-
-
 def _reason_counts(flags: np.ndarray) -> tuple[tuple[str, int], ...]:
     counts: list[tuple[str, int]] = []
     for reason in UncertaintyReason:
@@ -455,21 +436,3 @@ def _reason_counts(flags: np.ndarray) -> tuple[tuple[str, int], ...]:
         if count:
             counts.append((reason.name.lower(), count))
     return tuple(counts)
-
-
-def _candidate_map(
-    cp, columns, tile_offsets, triangle_ids, column_tile_ids
-) -> dict[int, np.ndarray]:
-    if not len(columns):
-        return {}
-    offsets_host = cp.asnumpy(tile_offsets)
-    triangle_ids_host = cp.asnumpy(triangle_ids)
-    selected_tiles = cp.asnumpy(column_tile_ids[cp.asarray(columns)])
-    candidates: dict[int, np.ndarray] = {}
-    for value, tile_value in zip(columns, selected_tiles):
-        column = int(value)
-        tile = int(tile_value)
-        begin = int(offsets_host[tile])
-        end = int(offsets_host[tile + 1])
-        candidates[column] = triangle_ids_host[begin:end]
-    return candidates

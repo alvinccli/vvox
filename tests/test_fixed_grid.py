@@ -4,11 +4,40 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import trimesh
 
-from vvox import pipeline
+from vvox import pipeline, prepare_mesh, validate_prepared_mesh, voxelize_mesh_on_grid
 from vvox.backends.base import BackendResult
+from vvox.backends.selection import cuda_available
 from vvox.mesh import MeshData, normalize_grid
 from vvox.types import VoxelizationDiagnostics
+
+
+@pytest.mark.parametrize("backend", ["cpu", "cuda"])
+def test_edge_touching_boxes_fill_both_solids_on_a_fixed_grid(backend):
+    if backend == "cuda" and not cuda_available()[0]:
+        pytest.skip("CUDA device not available")
+    if backend == "cpu":
+        pytest.importorskip("numba")
+    first = trimesh.creation.box()
+    second = first.copy().apply_translation((1.0, 1.0, 0.0))
+    mesh = prepare_mesh(trimesh.util.concatenate((first, second)), repair=False)
+    validated = validate_prepared_mesh(mesh.to_mesh_arrays())
+    result = voxelize_mesh_on_grid(
+        validated,
+        shape_xyz=(5, 5, 3),
+        origin_xyz=(-0.75,) * 3,
+        pitch=0.5,
+        outputs=("dense", "sparse"),
+        backend=backend,
+        device=0,
+        repair=False,
+    )
+    expected = np.zeros((5, 5, 3), dtype=np.uint8)
+    expected[:3, :3, :3] = 1
+    expected[2:, 2:, :3] = 1
+    np.testing.assert_array_equal(result.dense.to_numpy(), expected)
+    np.testing.assert_array_equal(result.sparse.to_dense(), expected)
 
 
 def test_normalize_grid_accepts_rectangular_fixed_grid():

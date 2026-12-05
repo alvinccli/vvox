@@ -19,6 +19,12 @@ from vvox.types import (
 RawMeshInput: TypeAlias = str | Path | MeshArrays | trimesh.Trimesh
 MeshInput: TypeAlias = RawMeshInput | PreparedMesh
 
+# Normalize the welding grid to each part. Keep the original coordinates of
+# the first vertex in each bin.
+_WELD_FRACTION = 1e-8
+_MAX_HOLE_FILL_VOLUME_CHANGE = 0.5
+_MAX_MESHFIX_VOLUME_CHANGE = 0.01
+
 
 @dataclass(frozen=True)
 class MeshData:
@@ -49,26 +55,46 @@ def prepare_mesh(source: MeshInput, *, repair: bool = True) -> PreparedMesh:
     if not hasattr(loaded, "faces") or not hasattr(loaded, "vertices"):
         raise InvalidMeshError(f"Unsupported mesh object returned for {source_label}")
 
-    working = loaded.copy()
     actions: list[MeshRepairAction] = []
     notes: list[str] = []
 
-    working = _ensure_triangle_mesh(working, actions)
+    working = _ensure_triangle_mesh(loaded, actions)
     working = _normalize_import_mesh(working, actions)
+    lower, upper = working.bounds
+    volume_floor = float(np.max(upper - lower)) ** 3 * np.finfo(float).eps * 64
     initial = inspect_mesh(working)
-
-    working = _cleanup_topology(working, trimesh, actions)
-    after_cleanup = inspect_mesh(working)
+    volume_origin = np.asarray(initial.volume_reference_xyz)
+    after_cleanup, volume_issue = _cleanup_topology(
+        working, actions, initial, volume_origin, volume_floor
+    )
 
     attempted_repair = False
     repair_backend: str | None = None
     final_mesh = working
+    final = after_cleanup
 
-    if repair and _needs_advanced_repair(after_cleanup):
+    if (
+        repair
+        and after_cleanup.face_count
+        and not volume_issue
+        and not after_cleanup.valid_for_voxelization
+    ):
         attempted_repair = True
         repair_backend = "pymeshfix"
         try:
-            final_mesh = _apply_meshfix(working, trimesh)
+            repaired = _apply_meshfix(working, trimesh)
+            inspected = inspect_mesh(repaired, volume_origin)
+            final, volume_issue = _cleanup_topology(
+                repaired, [], inspected, volume_origin, volume_floor
+            )
+            final_mesh = repaired
+            volume_issue = volume_issue or _volume_change_issue(
+                after_cleanup.signed_volume,
+                final.signed_volume,
+                volume_floor,
+                _MAX_MESHFIX_VOLUME_CHANGE,
+                "MeshFix",
+            )
             actions.append(
                 MeshRepairAction(
                     name="meshfix_repair",
@@ -97,14 +123,15 @@ def prepare_mesh(source: MeshInput, *, repair: bool = True) -> PreparedMesh:
                 )
             )
 
-    final = inspect_mesh(final_mesh)
+    if volume_issue:
+        notes.append(volume_issue)
     report = MeshRepairReport(
         initial=initial,
         after_cleanup=after_cleanup,
         final=final,
         attempted_repair=attempted_repair,
         repair_backend=repair_backend,
-        repair_succeeded=final.watertight and final.winding_consistent,
+        repair_succeeded=final.valid_for_voxelization and volume_issue is None,
         actions=tuple(actions),
         notes=tuple(notes),
     )
@@ -142,11 +169,11 @@ def validate_prepared_mesh(source: MeshArrays) -> PreparedMesh:
 
     if not isinstance(source, MeshArrays):
         raise TypeError("source must be a vvox.MeshArrays instance")
-    vertices = np.array(source.vertices, dtype=np.float64, copy=True)
-    faces = np.array(source.faces, dtype=np.int64, copy=True)
+    vertices = np.asarray(source.vertices, dtype=np.float64)
+    faces = np.asarray(source.faces, dtype=np.int64)
     inspection_mesh = trimesh.Trimesh(
-        vertices=np.array(vertices, copy=True),
-        faces=np.array(faces, copy=True),
+        vertices=vertices,
+        faces=faces,
         process=False,
         validate=False,
     )
@@ -157,7 +184,7 @@ def validate_prepared_mesh(source: MeshArrays) -> PreparedMesh:
         final=inspection,
         attempted_repair=False,
         repair_backend=None,
-        repair_succeeded=(inspection.watertight and inspection.winding_consistent),
+        repair_succeeded=inspection.valid_for_voxelization,
         actions=(
             MeshRepairAction(
                 name="validate_prepared_mesh",
@@ -167,13 +194,10 @@ def validate_prepared_mesh(source: MeshArrays) -> PreparedMesh:
         ),
         notes=("No cleanup or repair operations were run.",),
     )
-    invalid_issues = tuple(
-        issue for issue in inspection.issues if issue != "multiple_components"
-    )
-    if invalid_issues:
+    if not report.repair_succeeded:
         raise InvalidMeshError(
             "Prepared mesh validation failed without modifying the input "
-            f"(remaining: {', '.join(invalid_issues)})",
+            f"(remaining: {', '.join(inspection.issues)})",
             repair_report=report,
         )
     return PreparedMesh(
@@ -214,9 +238,12 @@ def _coerce_mesh_input(source: RawMeshInput, trimesh_module):
             raise InvalidMeshError(f"Mesh path does not exist: {mesh_path}")
 
         try:
-            loaded = trimesh_module.load(
-                mesh_path, force="mesh", process=False, maintain_order=True
-            )
+            if mesh_path.suffix.lower() == ".stl":
+                loaded = _load_stl(mesh_path)
+            else:
+                loaded = trimesh_module.load(
+                    mesh_path, force="mesh", process=False, maintain_order=True
+                )
         except ModuleNotFoundError as exc:
             if mesh_path.suffix.lower() == ".3mf" and exc.name in {"lxml", "networkx"}:
                 raise InvalidMeshError(
@@ -253,14 +280,51 @@ def _coerce_mesh_input(source: RawMeshInput, trimesh_module):
     )
 
 
-def inspect_mesh(mesh) -> MeshInspection:
+def _load_stl(path: Path):
+    # Older trimesh file loaders discard process=False before constructing
+    # the mesh. Read the STL facets before any unit-dependent vertex welding.
+    with path.open("rb") as stream:
+        facets = trimesh.exchange.stl.load_stl(stream)
+    if "geometry" in facets:
+        # ASCII STL can contain several named solids in the same coordinates.
+        return trimesh.util.concatenate(
+            [
+                trimesh.Trimesh(**solid, process=False)
+                for solid in facets["geometry"].values()
+            ]
+        )
+    return trimesh.Trimesh(**facets, process=False)
+
+
+def inspect_mesh(mesh, volume_origin: np.ndarray | None = None) -> MeshInspection:
     faces = np.asarray(mesh.faces, dtype=np.int64)
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
 
     component_count = _component_count_from_faces(faces)
-    boundary_edge_count, nonmanifold_edge_count = _edge_incidence_counts(faces)
-    degenerate_face_count = _degenerate_face_count(vertices, faces)
-    duplicate_face_count = _duplicate_face_count(faces)
+    boundary_edges, nonmanifold_edge_count, consistent = _edge_incidence_counts(faces)
+    boundary_edge_count = len(boundary_edges)
+    triangles = vertices[faces]
+    if volume_origin is None:
+        volume_origin = (
+            vertices.min(axis=0) + np.ptp(vertices, axis=0) / 2
+            if len(vertices)
+            else np.zeros(3)
+        )
+        if boundary_edge_count:
+            # A planar missing cap contributes zero tetrahedral volume about
+            # a point in its plane. Use the same reference at later stages.
+            volume_origin += (vertices[boundary_edges] - volume_origin).mean(
+                axis=(0, 1)
+            )
+    normals = np.cross(
+        triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+    )
+    degenerate_face_count = int(np.count_nonzero(_degenerate_faces(triangles, normals)))
+    signed_volume = float(
+        np.einsum("ij,ij->", triangles[:, 0] - volume_origin, normals) / 6
+    )
+    face_keys = np.sort(trimesh.grouping.hashable_rows(np.sort(faces, axis=1)))
+    duplicate_face_count = int(np.count_nonzero(face_keys[1:] == face_keys[:-1]))
     broken_face_count = _broken_face_count(mesh)
 
     return MeshInspection(
@@ -272,8 +336,12 @@ def inspect_mesh(mesh) -> MeshInspection:
         degenerate_face_count=degenerate_face_count,
         duplicate_face_count=duplicate_face_count,
         broken_face_count=broken_face_count,
-        watertight=bool(mesh.is_watertight),
-        winding_consistent=bool(mesh.is_winding_consistent),
+        watertight=bool(
+            len(faces) and boundary_edge_count == 0 and nonmanifold_edge_count == 0
+        ),
+        winding_consistent=consistent,
+        signed_volume=signed_volume,
+        volume_reference_xyz=tuple(map(float, volume_origin)),
     )
 
 
@@ -365,9 +433,7 @@ def _ensure_triangle_mesh(mesh, actions: list[MeshRepairAction]):
     return triangulated
 
 
-def _normalize_import_mesh(mesh, actions: list[MeshRepairAction]):
-    working = mesh.copy()
-
+def _normalize_import_mesh(working, actions: list[MeshRepairAction]):
     if hasattr(working, "remove_unreferenced_vertices"):
         before_vertices = len(working.vertices)
         working.remove_unreferenced_vertices()
@@ -386,12 +452,19 @@ def _normalize_import_mesh(mesh, actions: list[MeshRepairAction]):
         )
     )
 
-    if hasattr(working, "merge_vertices"):
-        before_vertices = len(working.vertices)
-        working.merge_vertices()
-        merged_vertices = before_vertices - len(working.vertices)
-    else:
-        merged_vertices = 0
+    vertices = np.asarray(working.vertices)
+    extent = np.ptp(vertices, axis=0).max()
+    if not np.isfinite(extent):
+        raise InvalidMeshError("Mesh contains non-finite coordinates")
+    merged_vertices = 0
+    if extent > 0:
+        bins = np.rint(
+            ((vertices - vertices.min(axis=0)) / extent) / _WELD_FRACTION
+        ).astype(np.int64)
+        first, inverse = trimesh.grouping.unique_rows(bins, keep_order=True)
+        merged_vertices = len(vertices) - len(first)
+        if merged_vertices:
+            working.update_vertices(first, inverse)
     actions.append(
         MeshRepairAction(
             name="merge_vertices",
@@ -407,10 +480,16 @@ def _normalize_import_mesh(mesh, actions: list[MeshRepairAction]):
     return working
 
 
-def _cleanup_topology(mesh, trimesh_module, actions: list[MeshRepairAction]):
-    working = mesh.copy()
-
-    duplicate_removed = _remove_duplicate_faces(working)
+def _cleanup_topology(
+    working,
+    actions: list[MeshRepairAction],
+    inspection: MeshInspection,
+    volume_origin: np.ndarray,
+    volume_floor: float,
+) -> tuple[MeshInspection, str | None]:
+    duplicate_removed = (
+        _remove_duplicate_faces(working) if inspection.duplicate_face_count else 0
+    )
     actions.append(
         MeshRepairAction(
             name="drop_duplicate_faces",
@@ -423,7 +502,16 @@ def _cleanup_topology(mesh, trimesh_module, actions: list[MeshRepairAction]):
         )
     )
 
-    degenerate_removed = _remove_degenerate_faces(working)
+    degenerate_removed = 0
+    if inspection.degenerate_face_count:
+        triangles = working.triangles
+        normals = np.cross(
+            triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+        )
+        degenerate = _degenerate_faces(triangles, normals)
+        degenerate_removed = int(degenerate.sum())
+        if degenerate_removed:
+            working.update_faces(~degenerate)
     actions.append(
         MeshRepairAction(
             name="drop_degenerate_faces",
@@ -457,11 +545,16 @@ def _cleanup_topology(mesh, trimesh_module, actions: list[MeshRepairAction]):
         )
     )
 
+    if duplicate_removed or degenerate_removed:
+        inspection = inspect_mesh(working, volume_origin)
+    before_fill = inspection
     filled_holes = False
-    if not working.is_watertight and hasattr(working, "fill_holes"):
-        filled_holes = bool(working.fill_holes())
-        if filled_holes and hasattr(working, "remove_unreferenced_vertices"):
+    if inspection.boundary_edge_count:
+        working.fill_holes()
+        filled_holes = len(working.faces) > inspection.face_count
+        if filled_holes:
             working.remove_unreferenced_vertices()
+            inspection = inspect_mesh(working, volume_origin)
     actions.append(
         MeshRepairAction(
             name="fill_small_holes",
@@ -472,14 +565,20 @@ def _cleanup_topology(mesh, trimesh_module, actions: list[MeshRepairAction]):
         )
     )
 
+    volume_issue = None
+    if filled_holes and before_fill.winding_consistent:
+        volume_issue = _volume_change_issue(
+            before_fill.signed_volume,
+            inspection.signed_volume,
+            volume_floor,
+            _MAX_HOLE_FILL_VOLUME_CHANGE,
+            "Hole filling",
+        )
     normals_fixed = False
-    if (
-        hasattr(trimesh_module, "repair")
-        and hasattr(trimesh_module.repair, "fix_normals")
-        and not working.is_winding_consistent
-    ):
-        trimesh_module.repair.fix_normals(working)
-        normals_fixed = bool(working.is_winding_consistent)
+    if inspection.face_count and not inspection.winding_consistent:
+        trimesh.repair.fix_normals(working)
+        inspection = inspect_mesh(working, volume_origin)
+        normals_fixed = inspection.winding_consistent
     actions.append(
         MeshRepairAction(
             name="fix_normals",
@@ -490,7 +589,7 @@ def _cleanup_topology(mesh, trimesh_module, actions: list[MeshRepairAction]):
         )
     )
 
-    return working
+    return inspection, volume_issue
 
 
 def _apply_meshfix(mesh, trimesh_module):
@@ -508,126 +607,83 @@ def _apply_meshfix(mesh, trimesh_module):
         validate=False,
     )
     repaired = _ensure_triangle_mesh(repaired, [])
-    repaired = _normalize_import_mesh(repaired, [])
-    repaired = _cleanup_topology(repaired, trimesh_module, [])
-    return repaired
+    return _normalize_import_mesh(repaired, []) if len(repaired.faces) else repaired
 
 
-def _needs_advanced_repair(inspection: MeshInspection) -> bool:
+def _volume_change_issue(
+    before: float | None, after: float | None, floor: float, limit: float, stage: str
+) -> str | None:
+    if before is None or after is None or abs(before) <= floor:
+        return None
+    change = abs(after) - abs(before)
+    if abs(change) <= max(limit * abs(before), floor):
+        return None
     return (
-        not inspection.watertight
-        or inspection.boundary_edge_count > 0
-        or inspection.nonmanifold_edge_count > 0
-        or inspection.broken_face_count > 0
+        f"{stage} changed the estimated volume magnitude by {change / abs(before):+.2%} "
+        f"(limit {limit:.0%}, signed estimates {before:.8g} to {after:.8g})."
     )
 
 
 def _remove_duplicate_faces(mesh) -> int:
-    if not hasattr(mesh, "unique_faces") or not hasattr(mesh, "update_faces"):
-        return 0
-
-    before = len(mesh.faces)
-    unique_mask = np.asarray(mesh.unique_faces(), dtype=bool)
-    if unique_mask.size and unique_mask.shape[0] == before and not unique_mask.all():
-        mesh.update_faces(unique_mask)
-        return before - int(np.count_nonzero(unique_mask))
-    return 0
-
-
-def _remove_degenerate_faces(mesh) -> int:
-    if not hasattr(mesh, "nondegenerate_faces") or not hasattr(mesh, "update_faces"):
-        return 0
-
-    before = len(mesh.faces)
-    mask = np.asarray(mesh.nondegenerate_faces(), dtype=bool)
-    if mask.size and mask.shape[0] == before and not mask.all():
-        mesh.update_faces(mask)
-        return before - int(np.count_nonzero(mask))
-    return 0
+    faces = np.asarray(mesh.faces)
+    keys = trimesh.grouping.hashable_rows(np.sort(faces, axis=1))
+    _, groups = np.unique(keys, return_inverse=True)
+    # A cyclic permutation preserves parity. Cancel opposing copies and keep
+    # the first face with the remaining orientation, if any.
+    a, b, c = faces.T
+    reversed_orientation = (a > b) ^ (a > c) ^ (b > c)
+    signs = np.where(reversed_orientation, -1, 1)
+    balance = np.bincount(groups, weights=signs)
+    surviving = np.flatnonzero(signs * balance[groups] > 0)
+    _, first = np.unique(groups[surviving], return_index=True)
+    keep = np.zeros(len(faces), dtype=bool)
+    keep[surviving[first]] = True
+    mesh.update_faces(keep)
+    return len(faces) - len(first)
 
 
 def _component_count_from_faces(faces: np.ndarray) -> int:
     if faces.ndim != 2 or faces.shape[1] != 3 or faces.size == 0:
         return 0
 
-    max_index = int(faces.max(initial=-1))
-    if max_index < 0:
-        return 0
-
-    parent = np.arange(max_index + 1, dtype=np.int32)
-    rank = np.zeros(max_index + 1, dtype=np.uint8)
-
-    def find(index: int) -> int:
-        while parent[index] != index:
-            parent[index] = parent[parent[index]]
-            index = int(parent[index])
-        return index
-
-    def union(a: int, b: int) -> None:
-        root_a = find(a)
-        root_b = find(b)
-        if root_a == root_b:
-            return
-        if rank[root_a] < rank[root_b]:
-            parent[root_a] = root_b
-            return
-        if rank[root_a] > rank[root_b]:
-            parent[root_b] = root_a
-            return
-        parent[root_b] = root_a
-        rank[root_a] += 1
-
-    for a, b, c in faces:
-        union(int(a), int(b))
-        union(int(b), int(c))
-
-    used_vertices = np.unique(faces.reshape(-1))
-    roots = {find(int(vertex)) for vertex in used_vertices}
-    return len(roots)
+    vertices = np.arange(int(faces.max()) + 1)
+    parents = vertices.copy()
+    used = np.zeros(len(vertices), dtype=bool)
+    used[faces] = True
+    roots = faces
+    while len(roots):
+        lowest = roots.min(axis=1)
+        for corner in roots.T:
+            np.minimum.at(parents, corner, lowest)
+        # Compress whole paths before joining the remaining components.
+        while not np.array_equal(parents, parents[parents]):
+            parents = parents[parents]
+        roots = parents[roots]
+        roots = roots[(roots[:, 0] != roots[:, 1]) | (roots[:, 1] != roots[:, 2])]
+    return int(np.count_nonzero(used & (parents == vertices)))
 
 
-def _edge_incidence_counts(faces: np.ndarray) -> tuple[int, int]:
+def _edge_incidence_counts(faces: np.ndarray) -> tuple[np.ndarray, int, bool]:
     if faces.ndim != 2 or faces.shape[1] != 3 or faces.size == 0:
-        return 0, 0
+        return np.empty((0, 2), dtype=np.int64), 0, False
 
-    edges = np.concatenate(
-        (faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]), axis=0
+    start, end = faces.ravel(), faces[:, [1, 2, 0]].ravel()
+    edges = np.column_stack((np.minimum(start, end), np.maximum(start, end)))
+    _, groups, counts = np.unique(
+        trimesh.grouping.hashable_rows(edges), return_inverse=True, return_counts=True
     )
-    edges = np.sort(edges, axis=1)
-    _, counts = np.unique(edges, axis=0, return_counts=True)
-    boundary = int(np.count_nonzero(counts == 1))
+    forward = np.bincount(groups[start < end], minlength=len(counts))
+    boundary = edges[counts[groups] == 1] if np.any(counts == 1) else edges[:0]
     nonmanifold = int(np.count_nonzero(counts > 2))
-    return boundary, nonmanifold
+    consistent = bool(np.all((counts == 1) | (2 * forward == counts)))
+    return boundary, nonmanifold, consistent
 
 
-def _degenerate_face_count(vertices: np.ndarray, faces: np.ndarray) -> int:
-    if faces.ndim != 2 or faces.shape[1] != 3 or faces.size == 0:
-        return 0
-
-    triangles = vertices[faces]
-    edges_a = triangles[:, 1] - triangles[:, 0]
-    edges_b = triangles[:, 2] - triangles[:, 0]
-    twice_area = np.linalg.norm(np.cross(edges_a, edges_b), axis=1)
-    extent = (
-        np.ptp(vertices, axis=0) if len(vertices) else np.zeros(3, dtype=np.float64)
-    )
-    scale = float(max(np.max(extent), 1.0))
-    eps = np.finfo(np.float64).eps * scale * scale * 64.0
-    repeated_index = (
-        (faces[:, 0] == faces[:, 1])
-        | (faces[:, 1] == faces[:, 2])
-        | (faces[:, 0] == faces[:, 2])
-    )
-    return int(np.count_nonzero(repeated_index | (twice_area <= eps)))
-
-
-def _duplicate_face_count(faces: np.ndarray) -> int:
-    if faces.ndim != 2 or faces.shape[1] != 3 or faces.size == 0:
-        return 0
-
-    normalized = np.sort(faces, axis=1)
-    _, counts = np.unique(normalized, axis=0, return_counts=True)
-    return int(np.sum(np.clip(counts - 1, 0, None)))
+def _degenerate_faces(triangles: np.ndarray, normals: np.ndarray) -> np.ndarray:
+    # A small well-shaped triangle can be a valid part of a much larger mesh.
+    # Compare its area to its own squared extent in the same coordinate units.
+    scale = np.ptp(triangles, axis=1).max(axis=1)
+    return np.max(np.abs(normals), axis=1) <= (64 * np.finfo(float).eps) * scale * scale
 
 
 def _broken_face_count(mesh) -> int:
@@ -651,8 +707,5 @@ def _format_repair_failure(report: MeshRepairReport) -> str:
     if report.notes:
         details.append(f"notes: {'; '.join(report.notes)}")
     if not details:
-        return "Input mesh could not be prepared as a consistently wound watertight triangle mesh"
-    return (
-        "Input mesh could not be prepared as a consistently wound watertight "
-        f"triangle mesh ({'; '.join(details)})"
-    )
+        return "Mesh preparation failed"
+    return f"Mesh preparation failed ({'; '.join(details)})"

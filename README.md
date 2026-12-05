@@ -24,7 +24,7 @@ simulation. Load an STL, OBJ, or 3MF file, or pass a
   8.96 MB. The same mask in a NumPy `uint8` array uses one byte per voxel,
   or 135.8 MB.
 - **Accelerate the same Python code with CUDA.** On the 514³ gyroid, a
-  GTX 1070 Ti was 2.7× as fast as a Ryzen 5 1600X (median of five warm
+  GTX 1070 Ti was 3.3× as fast as a Ryzen 5 1600X (median of five warm
   calls). Both returned byte-identical dense and sparse outputs.
 
 [Install vvox](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#installation) · [Try the Python example](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#python-quick-start) · [Use the command line](https://github.com/alvinccli/vvox/blob/v0.4.0/README.md#command-line)
@@ -39,22 +39,15 @@ The benchmark uses the same 241,824-triangle mesh at each resolution.
 
 | Pitch | Padded grid | Grid cells | CPU median | CUDA median |
 |---|---:|---:|---:|---:|
-| 1/64 | 130³ | 2,197,000 | 8.91 s | 4.04 s |
-| 1/128 | 258³ | 17,173,512 | 7.97 s | 2.19 s |
-| 1/256 | 514³ | 135,796,744 | 13.28 s | 4.97 s |
-
-Going from 130³ to 258³ halves the voxel size. Each tile of 16 × 16 columns
-covers a smaller area of the gyroid. Rays that need exact arithmetic check
-fewer triangles on average, cutting the total exact checks from 39,738 to
-20,117. Both backends do these checks on the CPU, so both benefit.
-[Timing breakdown](https://github.com/alvinccli/vvox/blob/v0.4.0/benchmarks/RESULTS.md#gyroid-timing-breakdown)
+| 1/64 | 130³ | 2,197,000 | 0.77 s | 0.30 s |
+| 1/128 | 258³ | 17,173,512 | 1.43 s | 0.44 s |
+| 1/256 | 514³ | 135,796,744 | 4.82 s | 1.44 s |
 
 The table reports medians of five warm calls on a Ryzen 5 1600X and a GeForce GTX
-1070 Ti. Each call returned both packed dense and sparse occupancy to the
-host. The finest grid has 61.8× as many cells as the coarsest. It took
-1.49× as long on CPU and 1.23× as long on CUDA. The two backends matched
-both output hashes at every pitch.
-[First-call timings, output sizes, and reproduction commands](https://github.com/alvinccli/vvox/blob/v0.4.0/benchmarks/RESULTS.md#generated-sheet-gyroid)
+1070 Ti. Each call returned packed dense and sparse occupancy to the host.
+Both backends matched the v0.4.0 output hashes at every pitch. At 258³,
+v0.4.0 took 7.97 s on CPU and 2.19 s on CUDA on the same machine.
+[First-call timings, output sizes, and reproduction commands](benchmarks/RESULTS.md#generated-sheet-gyroid)
 
 To run the gyroid demo from a checkout, install the CPU backend and run
 
@@ -91,10 +84,14 @@ least one installed backend. With both installed, `backend="auto"` prefers
 an available CUDA device. Set `backend="cpu"` or `backend="cuda"` to choose
 explicitly.
 
-If open or nonmanifold edges remain after standard cleanup, the optional
-`repair` extra lets `vvox` try MeshFix. In a test with a cylinder missing
-its top cap, MeshFix closed all 12 remaining boundary edges. To install
-it alongside the CPU backend, run
+If open or unbalanced edges remain after standard cleanup, the optional
+`repair` extra lets `vvox` try MeshFix. Edge-touching closed solids can pass
+basic cleanup directly. The repair report records volume estimates before and
+after each stage. MeshFix results that change estimated volume magnitude by
+more than 1% are rejected when the initial estimate is measurable.
+[Mesh preparation and repair reporting](docs/usage.md#mesh-preparation-and-reuse)
+
+To install MeshFix alongside the CPU backend, run
 
 ```console
 python -m pip install "vvox[cpu,repair]"
@@ -181,9 +178,9 @@ arrays use 20,672 bytes, compared with 262,144 bytes for packed dense
 occupancy. Supply the mesh and grid in the same coordinate frame and units.
 
 In a separate benchmark at the same pitch, the 8,192-triangle torus took
-279 ms on CPU and 13.5 ms on CUDA on an auto-fit 130 × 130 × 18 grid
+31.2 ms on CPU and 63.3 ms on CUDA on an auto-fit 130 × 130 × 18 grid
 (five warm calls on the Ryzen 5 1600X and GTX 1070 Ti).
-[Torus preview and timings](https://github.com/alvinccli/vvox/blob/v0.4.0/benchmarks/RESULTS.md#generated-torus)
+[Torus preview and timings](benchmarks/RESULTS.md#generated-torus)
 
 ## Command line
 
@@ -206,15 +203,15 @@ in `metadata.json`. It also writes the requested `dense.npz` and/or
 
 ## Documentation
 
-- [Usage guide](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/usage.md): inputs, grids, backends, outputs, CUDA setup,
-  troubleshooting, and complete examples.
+- The [usage guide](docs/usage.md) covers inputs, grids, backends, outputs,
+  CUDA setup and troubleshooting.
 - [Design decisions](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/design.md): architectural choices, tradeoffs, and
   their advantages.
-- [Voxelization semantics](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/voxelization-semantics.md): the formal occupancy and
-  numerical-resolution contract.
+- The [voxelization semantics](docs/voxelization-semantics.md) define the
+  occupancy and numerical-resolution contract.
 - [Development guide](https://github.com/alvinccli/vvox/blob/v0.4.0/docs/development.md): environment setup, repository
   structure, testing, benchmarks, and release checks.
-- [Benchmark snapshot](https://github.com/alvinccli/vvox/blob/v0.4.0/benchmarks/RESULTS.md): dated CPU/CUDA development
+- The [benchmark snapshot](benchmarks/RESULTS.md) gives dated CPU and CUDA
   measurements.
 - [Changelog](https://github.com/alvinccli/vvox/blob/v0.4.0/CHANGELOG.md): versioned user-facing changes and compatibility
   notes.
