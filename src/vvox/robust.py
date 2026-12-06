@@ -88,8 +88,10 @@ def column_intervals_float64(
 
     Inputs are canonical float32 voxel coordinates. The error filters are based
     on the standard gamma-n model for round-to-nearest arithmetic. Exact zeros
-    remain valid top-left decisions; values whose sign or ordering is not proved
-    are sent to the rational evaluator.
+    remain valid top-left decisions. A depth not proved to lie strictly
+    between two voxel centers, a projection that may touch the column, or an
+    unbalanced column is sent to the rational evaluator. The order of accepted
+    crossings is not needed: each lies on a known side of every center.
     """
 
     triangles = np.asarray(triangles_voxel, dtype=np.float32)
@@ -100,11 +102,16 @@ def column_intervals_float64(
     gamma_8 = (8.0 * eps) / (1.0 - 8.0 * eps)
     gamma_24 = (24.0 * eps) / (1.0 - 24.0 * eps)
     events: list[tuple[float, int]] = []
-    depth_errors: list[float] = []
     reasons = UncertaintyReason.NONE
 
     for triangle_id in ids:
         triangle = triangles[int(triangle_id)].astype(np.float64, copy=False)
+        # A center outside the closed projected box can be neither inside nor
+        # on the triangle, even when its projection is degenerate.
+        lower = triangle[:, :2].min(axis=0)
+        upper = triangle[:, :2].max(axis=0)
+        if px < lower[0] or px > upper[0] or py < lower[1] or py > upper[1]:
+            continue
         x0, y0, z0 = triangle[0]
         x1, y1, z1 = triangle[1]
         x2, y2, z2 = triangle[2]
@@ -151,23 +158,15 @@ def column_intervals_float64(
             reasons |= UncertaintyReason.CROSSING_DEPTH
             continue
         events.append((depth, contribution))
-        depth_errors.append(depth_bound)
 
     if reasons != UncertaintyReason.NONE:
         return [], reasons
-
-    order = sorted(range(len(events)), key=lambda index: events[index][0])
-    for left_index, right_index in zip(order, order[1:]):
-        left = events[left_index][0]
-        right = events[right_index][0]
-        separation = right - left
-        bound = depth_errors[left_index] + depth_errors[right_index]
-        if separation != 0.0 and separation <= bound:
-            reasons |= UncertaintyReason.CROSSING_ORDER
-        elif separation == 0.0:
-            reasons |= UncertaintyReason.COINCIDENT_CROSSING
-    if reasons != UncertaintyReason.NONE:
-        return [], reasons
+    # Every accepted depth is proved to lie strictly on one side of each
+    # voxel center, so the winding at every center is known even where the
+    # order of nearby or equal crossings is not. Only an unbalanced column
+    # needs the exact evaluator.
+    if sum(contribution for _depth, contribution in events) != 0:
+        return [], UncertaintyReason.WINDING_STATE
     return intervals_from_float_events(events, nz), reasons
 
 
@@ -304,6 +303,7 @@ def resolve_columns_robustly(
             int(nx),
             int(nz),
         )
+        run_bounds, run_starts, run_ends = _runs_by_row(occupancy)
     for row, column_value in enumerate(columns):
         column = int(column_value)
         triangle_ids = ids[begins[row] : ends[row]]
@@ -315,7 +315,8 @@ def resolve_columns_robustly(
             )
         else:
             residual = residuals[row]
-            intervals = _runs_from_occupancy(occupancy[row]) if residual == 0 else []
+            first, last = run_bounds[row], run_bounds[row + 1]
+            intervals = list(zip(run_starts[first:last], run_ends[first:last]))
         if residual:
             intervals = exact_column_intervals(triangles_voxel, x, y, nz, triangle_ids)
             exact_resolved += 1
@@ -325,11 +326,34 @@ def resolve_columns_robustly(
     return resolved, float64_resolved, exact_resolved
 
 
-def _runs_from_occupancy(values: np.ndarray) -> list[Interval]:
-    transitions = np.flatnonzero(
-        np.diff(values, prepend=np.uint8(0), append=np.uint8(0))
-    )
-    return list(zip(transitions[::2].tolist(), (transitions[1::2] - 1).tolist()))
+def _runs_by_row(
+    occupancy: np.ndarray, block_elements: int = 1 << 24
+) -> tuple[list[int], list[int], list[int]]:
+    """Occupied z runs of every row of a ``(rows, nz)`` occupancy array.
+
+    Returns per-row offsets into the inclusive run starts and ends. A row with
+    a residual flag has no occupied entries and so no runs.
+    """
+    rows, depth = occupancy.shape
+    bounds = np.zeros(rows + 1, dtype=np.int64)
+    starts: list[int] = []
+    ends: list[int] = []
+    # Bound the temporary arrays for very many flagged columns.
+    step = max(1, block_elements // (depth + 2))
+    for begin in range(0, rows, step):
+        block = occupancy[begin : begin + step]
+        padded = np.zeros((len(block), depth + 2), dtype=np.int8)
+        padded[:, 1:-1] = block != 0
+        change = np.diff(padded, axis=1)
+        # Row-major order keeps each row's rises and falls in step.
+        start_rows, block_starts = np.nonzero(change > 0)
+        _end_rows, block_ends = np.nonzero(change < 0)
+        bounds[begin + 1 : begin + len(block) + 1] = len(starts) + np.searchsorted(
+            start_rows, np.arange(1, len(block) + 1)
+        )
+        starts.extend(block_starts.tolist())
+        ends.extend((block_ends - 1).tolist())
+    return bounds.tolist(), starts, ends
 
 
 def pack_overrides(
@@ -350,169 +374,9 @@ def pack_overrides(
 @lru_cache(maxsize=1)
 def _compiled_float64_batch():
     try:
-        import numba
+        from vvox._robust_numba import resolve_batch
     except ImportError:
         return None
-
-    projected_flag = np.uint32(int(UncertaintyReason.PROJECTED_AREA))
-    depth_flag = np.uint32(int(UncertaintyReason.CROSSING_DEPTH))
-    order_flag = np.uint32(int(UncertaintyReason.CROSSING_ORDER))
-    coincident_flag = np.uint32(int(UncertaintyReason.COINCIDENT_CROSSING))
-    winding_flag = np.uint32(int(UncertaintyReason.WINDING_STATE))
-    range_flag = np.uint32(int(UncertaintyReason.OUT_OF_RANGE))
-
-    @numba.njit(inline="always")
-    def orient64(ax, ay, bx, by, cx, cy):
-        return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
-
-    @numba.njit(inline="always")
-    def top_left64(ax, ay, bx, by):
-        dy = by - ay
-        dx = bx - ax
-        return dy > 0.0 or (dy == 0.0 and dx < 0.0)
-
-    @numba.njit(inline="always")
-    def on_degenerate64(triangle, px, py, gamma):
-        min_x = min(triangle[0, 0], triangle[1, 0], triangle[2, 0])
-        max_x = max(triangle[0, 0], triangle[1, 0], triangle[2, 0])
-        min_y = min(triangle[0, 1], triangle[1, 1], triangle[2, 1])
-        max_y = max(triangle[0, 1], triangle[1, 1], triangle[2, 1])
-        scale = max(
-            abs(triangle[0, 0]),
-            abs(triangle[0, 1]),
-            abs(triangle[1, 0]),
-            abs(triangle[1, 1]),
-            abs(triangle[2, 0]),
-            abs(triangle[2, 1]),
-            abs(px),
-            abs(py),
-            1.0,
-        )
-        bound = gamma * scale * scale
-        if px < min_x - bound or px > max_x + bound:
-            return False
-        if py < min_y - bound or py > max_y + bound:
-            return False
-        for first, second in ((0, 1), (1, 2), (2, 0)):
-            ax = triangle[first, 0]
-            ay = triangle[first, 1]
-            bx = triangle[second, 0]
-            by = triangle[second, 1]
-            if ax == bx and ay == by:
-                continue
-            edge = orient64(ax, ay, bx, by, px, py)
-            edge_scale = abs((bx - ax) * (py - ay)) + abs((by - ay) * (px - ax))
-            return abs(edge) <= gamma * edge_scale
-        return px == triangle[0, 0] and py == triangle[0, 1]
-
-    @numba.njit(parallel=True, cache=True, fastmath=False)
-    def resolve_batch(triangles32, columns, begins, ends, candidate_ids, nx, nz):
-        occupancy = np.zeros((len(columns), nz), dtype=np.uint8)
-        residuals = np.zeros(len(columns), dtype=np.uint32)
-        eps = np.finfo(np.float64).eps
-        gamma8 = (8.0 * eps) / (1.0 - 8.0 * eps)
-        gamma24 = (24.0 * eps) / (1.0 - 24.0 * eps)
-        for row in numba.prange(len(columns)):
-            column = int(columns[row])
-            px = float(column % nx) + 0.5
-            py = float(column // nx) + 0.5
-            begin = begins[row]
-            end = ends[row]
-            depths = np.empty(end - begin, dtype=np.float64)
-            contributions = np.empty(end - begin, dtype=np.int8)
-            errors = np.empty(end - begin, dtype=np.float64)
-            hit_count = 0
-            reason = np.uint32(0)
-            for slot in range(begin, end):
-                triangle = triangles32[candidate_ids[slot]].astype(np.float64)
-                x0, y0, z0 = triangle[0, 0], triangle[0, 1], triangle[0, 2]
-                x1, y1, z1 = triangle[1, 0], triangle[1, 1], triangle[1, 2]
-                x2, y2, z2 = triangle[2, 0], triangle[2, 1], triangle[2, 2]
-                area = orient64(x0, y0, x1, y1, x2, y2)
-                if area == 0.0:
-                    if on_degenerate64(triangle, px, py, gamma8):
-                        reason |= projected_flag
-                    continue
-                contribution = np.int8(1) if area > 0.0 else np.int8(-1)
-                if area < 0.0:
-                    temporary = x1
-                    x1 = x2
-                    x2 = temporary
-                    temporary = y1
-                    y1 = y2
-                    y2 = temporary
-                    temporary = z1
-                    z1 = z2
-                    z2 = temporary
-                    area = -area
-                e0 = orient64(x0, y0, x1, y1, px, py)
-                e1 = orient64(x1, y1, x2, y2, px, py)
-                e2 = orient64(x2, y2, x0, y0, px, py)
-                if not (
-                    (e0 > 0.0 or (e0 == 0.0 and top_left64(x0, y0, x1, y1)))
-                    and (e1 > 0.0 or (e1 == 0.0 and top_left64(x1, y1, x2, y2)))
-                    and (e2 > 0.0 or (e2 == 0.0 and top_left64(x2, y2, x0, y0)))
-                ):
-                    continue
-                w0 = orient64(px, py, x1, y1, x2, y2) / area
-                w1 = orient64(px, py, x2, y2, x0, y0) / area
-                w2 = 1.0 - w0 - w1
-                depth = w0 * z0 + w1 * z1 + w2 * z2
-                if not np.isfinite(depth):
-                    reason |= range_flag
-                    continue
-                scale = max(
-                    abs(w0 * z0) + abs(w1 * z1) + abs(w2 * z2) + abs(depth),
-                    1.0,
-                )
-                error = gamma24 * scale
-                nearest = np.floor(depth) + 0.5
-                if abs(depth - nearest) <= error:
-                    reason |= depth_flag
-                    continue
-                depths[hit_count] = depth
-                contributions[hit_count] = contribution
-                errors[hit_count] = error
-                hit_count += 1
-            if reason != 0:
-                residuals[row] = reason
-                continue
-            order = np.argsort(depths[:hit_count])
-            total = 0
-            for index in range(hit_count):
-                source = order[index]
-                total += int(contributions[source])
-                if index + 1 < hit_count:
-                    following = order[index + 1]
-                    separation = depths[following] - depths[source]
-                    if separation == 0.0:
-                        reason |= coincident_flag
-                    elif separation <= errors[source] + errors[following]:
-                        reason |= order_flag
-            if total != 0:
-                reason |= winding_flag
-            if reason != 0:
-                residuals[row] = reason
-                continue
-            winding = 0
-            cursor = 0
-            for z in range(nz):
-                center = float(z) + 0.5
-                boundary = False
-                while cursor < hit_count and depths[order[cursor]] <= center:
-                    depth = depths[order[cursor]]
-                    delta = 0
-                    while cursor < hit_count and depths[order[cursor]] == depth:
-                        delta += int(contributions[order[cursor]])
-                        cursor += 1
-                    if depth == center:
-                        boundary = True
-                    winding += delta
-                if boundary or winding != 0:
-                    occupancy[row, z] = 1
-            residuals[row] = reason
-        return occupancy, residuals
-
     return resolve_batch
 
 

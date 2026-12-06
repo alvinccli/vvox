@@ -23,9 +23,9 @@ simulation. Load an STL, OBJ, or 3MF file, or pass a
   16.97 MB. The sparse mask skips entirely empty 8 × 8 × 8 blocks and uses
   8.96 MB. The same mask in a NumPy `uint8` array uses one byte per voxel,
   or 135.8 MB.
-- **Accelerate the same Python code with CUDA.** On the 514³ gyroid, a
-  GTX 1070 Ti was 3.3× as fast as a Ryzen 5 1600X (median of five warm
-  calls). Both returned byte-identical dense and sparse outputs.
+- **Run the same Python code on the CPU or with CUDA.** Both backends
+  return byte-identical dense and sparse outputs. On the 514³ gyroid, a
+  Ryzen 5 1600X took a median of 1.00 s per warm call.
 
 [Install vvox](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#installation) · [Try the Python example](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#python-quick-start) · [Use the command line](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#command-line)
 
@@ -37,16 +37,17 @@ The benchmark uses the same 241,824-triangle mesh at each resolution.
 
 ![Voxelized sheet gyroid with openings on the cube faces, beside an XY slice showing the thin curved walls between the channels.](https://raw.githubusercontent.com/alvinccli/vvox/v0.5.0/benchmarks/gyroid-preview.png)
 
-| Pitch | Padded grid | Grid cells | CPU median | CUDA median |
+| Pitch | Padded grid | Grid cells | CPU median | CUDA median (v0.5.0) |
 |---|---:|---:|---:|---:|
-| 1/64 | 130³ | 2,197,000 | 0.77 s | 0.30 s |
-| 1/128 | 258³ | 17,173,512 | 1.43 s | 0.44 s |
-| 1/256 | 514³ | 135,796,744 | 4.82 s | 1.44 s |
+| 1/64 | 130³ | 2,197,000 | 0.18 s | 0.30 s |
+| 1/128 | 258³ | 17,173,512 | 0.27 s | 0.44 s |
+| 1/256 | 514³ | 135,796,744 | 1.00 s | 1.44 s |
 
 The table reports medians of five warm calls on a Ryzen 5 1600X and a GeForce GTX
 1070 Ti. Each call returned packed dense and sparse occupancy to the host.
-Both backends matched the v0.4.0 output hashes at every pitch. At 258³,
-v0.4.0 took 7.97 s on CPU and 2.19 s on CUDA on the same machine.
+Both backends matched the v0.4.0 output hashes at every pitch. CUDA was not
+timed again after the latest CPU changes. At 258³, v0.4.0 took 7.97 s on CPU
+and 2.19 s on CUDA on the same machine.
 [First-call timings, output sizes, and reproduction commands](https://github.com/alvinccli/vvox/blob/v0.5.0/benchmarks/RESULTS.md#generated-sheet-gyroid)
 
 To run the gyroid demo from a checkout, install the CPU backend and run
@@ -88,7 +89,8 @@ If open or unbalanced edges remain after standard cleanup, the optional
 `repair` extra lets `vvox` try MeshFix. Edge-touching closed solids can pass
 basic cleanup directly. The repair report records volume estimates before and
 after each stage. MeshFix results that change estimated volume magnitude by
-more than 1% are rejected when the initial estimate is measurable.
+more than 1% are rejected when the initial estimate is measurable. A repair
+that closes a flat open sheet into a surface without volume is also rejected.
 [Mesh preparation and repair reporting](https://github.com/alvinccli/vvox/blob/v0.5.0/docs/usage.md#mesh-preparation-and-reuse)
 
 To install MeshFix alongside the CPU backend, run

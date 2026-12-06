@@ -42,9 +42,8 @@ Both production backends use the same three levels:
 2. Flagged columns are recomputed in float64. With Numba installed this stage is
    batched and compiled; CUDA-only installations retain a correct Python
    fallback for rare flagged columns.
-3. Residual depth, ordering, coincidence, or vertical-boundary cases are
-   evaluated with Python `Fraction` values reconstructed from the canonical
-   float32 inputs.
+3. Residual depth, winding, or vertical-boundary cases are evaluated with
+   Python `Fraction` values reconstructed from the canonical float32 inputs.
 
 The final intervals replace the complete uncertain column in dense and sparse
 outputs. On CUDA, the host serializes only those resolved intervals into compact
@@ -66,10 +65,19 @@ intervals that overlap is uncertain.
 
 At level 2, subtraction and 2D orientation products of canonical float32
 coordinates fit exactly in the float64 significand. Float64 therefore decides
-projected area and top-left edge equalities exactly. Division/interpolation and
-crossing ordering retain `gamma(24)` filters; a residual equality or overlapping
-error interval advances to rational evaluation. Tests compare accepted fast
+projected area and top-left edge equalities exactly. Interpolated depths retain
+a `gamma(24)` filter: a depth whose error interval touches a voxel center
+advances to rational evaluation. Once every depth in a column is proved to lie
+strictly between the same two centers as its exact value, the order of crossings
+between two centers cannot change any center's winding, so level 2 does not
+compare crossings with each other. A column whose crossings do not sum to zero
+winding also advances to rational evaluation. Tests compare accepted fast
 columns with the independent exact oracle on analytic and seeded inputs.
+
+The CPU float32 path and the float64 and exact stages of both backends evaluate
+a triangle only at column centers inside its closed projected bounding box. A
+center outside that box can be neither inside the triangle nor on its
+boundary, even when the projection is degenerate, so this changes no crossing.
 
 ## Versioning and diagnostics
 

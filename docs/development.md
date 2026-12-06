@@ -69,12 +69,15 @@ src/vvox/
   types.py             Public meshes, grids, reports, diagnostics, and results
   semantics.py         Shared semantic constants and uncertainty categories
   robust.py            Float64 and exact robust resolution
+  _robust_numba.py     Compiled float64 stage, imported only with Numba
+  _inspect_numba.py    Compiled mesh inspection, imported only with Numba
   backend.py           CUDA environment helpers and shared memory utilities
   kernels.py           CUDA source compiled by CuPy RawModule
   backends/
     base.py            Backend protocol and internal result boundary
     selection.py       Lazy availability probing and backend selection
     cpu.py             Numba CPU backend
+    _cpu_numba.py      CPU kernels, imported only with Numba
     cuda.py            CuPy CUDA backend
   io.py                Explicit JSON/NPZ persistence
   cli.py               Command-line interface
@@ -83,6 +86,10 @@ tests/                 Unit, semantic, backend, and differential tests
 benchmarks/            Reproducible benchmark driver and dated results
 docs/                   Usage, design, semantics, and development guidance
 ```
+
+Numba kernels live at module level in the `_*_numba.py` modules. A cached
+kernel that captures another compiled function in a closure gets a new cache
+key in every process, so Numba compiles it again on each first call.
 
 Public orchestration should remain separate from backend-specific algorithms.
 New public types belong in `types.py`; changes to occupancy meaning require an

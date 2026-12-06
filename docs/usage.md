@@ -187,8 +187,9 @@ this point. Oppositely wound components can cancel in the total.
 Basic hole filling rejects a change greater than 50% in estimated volume
 magnitude for an initially consistently wound surface. MeshFix rejects a
 change greater than 1% relative to the input to that stage. The comparison
-applies when the starting magnitude exceeds the numerical noise floor.
-Preparation also checks the final surface for coincident caps and degenerate
+applies when the starting magnitude exceeds the numerical noise floor. Either
+stage is also rejected when it closes the surface around no volume, as when
+capping a flat open sheet. Preparation also checks the final surface for coincident caps and degenerate
 faces. A rejected repair raises `InvalidMeshError` with the report attached.
 `repair=False` uses basic cleanup alone.
 
@@ -297,8 +298,12 @@ for advanced repair, or repair the source mesh in a dedicated geometry tool.
 
 ### CPU startup is slower on the first call
 
-Numba compiles kernels on first use and caches compiled functions. Measure cold
-startup separately from steady-state execution.
+Numba compiles the CPU kernels on first use and stores them in `__pycache__`
+next to the installed `vvox` modules. The first call after installing or
+upgrading `vvox`, Numba, or Python can take a minute; later processes load the
+compiled kernels in well under a second. If the installation directory is not
+writable, Numba uses a per-user cache directory instead; `NUMBA_CACHE_DIR`
+overrides both. Measure cold startup separately from steady-state execution.
 
 ## Semantics
 

@@ -4,6 +4,31 @@ Notable user-facing changes to `vvox` are recorded here. The project follows
 [Semantic Versioning](https://semver.org/) for its distribution version and
 separately records voxelization semantics in result diagnostics.
 
+## Unreleased
+
+- Evaluate each triangle on the CPU only at the column centers inside its
+  projected bounding box, sort crossings within each column, sweep each column
+  in time proportional to its crossings, and pack dense and sparse words in
+  parallel. Packed dense and sparse outputs match v0.4.0 and v0.5.0. CPU
+  diagnostics can report fewer float32-uncertain columns because columns
+  outside a triangle's bounding box are no longer flagged.
+- Skip triangles whose projected bounding box misses the column center in the
+  float64 stage, as the exact stage already did, and extract the occupied runs
+  of all float64-resolved columns at once.
+- Stop sending columns to exact arithmetic only because two float64 crossings
+  lie close together. Each accepted depth is already proved to lie between the
+  same voxel centers as its exact value, so crossing order cannot change
+  occupancy. Diagnostics report more float64-resolved and fewer
+  exact-resolved columns.
+- Load compiled Numba kernels from the on-disk cache in new processes. They
+  were previously compiled again in every process, which took about 25 s on
+  the first CPU call.
+- Speed up mesh inspection, with compiled kernels for meshes of 50,000 faces
+  or more when Numba is installed.
+- Refuse a mesh when hole filling or MeshFix closes it around no volume, such
+  as a flat fan whose rim is a triangle or quad. Such a surface previously
+  passed validation and voxelized to an empty grid.
+
 ## 0.5.0 - 2026-12-05
 
 - Speed up prepared-mesh validation, CPU tile construction, exact column

@@ -30,26 +30,33 @@ Measured on 2026-12-05 on Windows with a Ryzen 5 1600X (12 Numba threads)
 and GeForce GTX 1070 Ti (driver 577.00, CUDA runtime 12.9). The environment
 used Python 3.11.15, NumPy 2.4.6, trimesh 5.0.0, Numba 0.66.0 and
 CuPy 14.1.1. Each combination of pitch and backend ran in a fresh process
-with empty compilation caches. The CPU and CUDA measurements ran in
-sequence. Timing started after mesh preparation and included returning the
-packed dense and sparse outputs to the host. The first call includes JIT
-compilation. The warm median and range cover the next five calls. The driver
-counted occupied voxels and hashed the packed outputs after timing. To
-reproduce the cold-start setup, point `NUMBA_CACHE_DIR`, `CUPY_CACHE_DIR`,
-and `CUDA_CACHE_PATH` at empty directories for each command.
+with empty compilation caches. Timing started after mesh preparation and
+included returning the packed dense and sparse outputs to the host. The first
+call includes JIT compilation. The warm median and range cover the next five
+calls. The driver counted occupied voxels and hashed the packed outputs after
+timing. To reproduce the cold-start setup, point `NUMBA_CACHE_DIR`,
+`CUPY_CACHE_DIR`, and `CUDA_CACHE_PATH` at empty directories for each command.
 
-| Pitch | Padded grid | Backend | First call (s) | Warm median (s) | Warm min–max (s) | v0.4.0 warm median (s) |
-|---|---:|---|---:|---:|---:|---:|
-| 1/64 | 130³ | CPU | 40.5 | 0.77 | 0.71–0.78 | 8.91 |
-| 1/64 | 130³ | CUDA | 28.5 | 0.30 | 0.29–0.30 | 4.04 |
-| 1/128 | 258³ | CPU | 43.1 | 1.43 | 1.34–1.54 | 7.97 |
-| 1/128 | 258³ | CUDA | 30.0 | 0.44 | 0.43–0.48 | 2.19 |
-| 1/256 | 514³ | CPU | 45.8 | 4.82 | 4.66–5.08 | 13.28 |
-| 1/256 | 514³ | CUDA | 32.8 | 1.44 | 1.40–1.72 | 4.97 |
+The CPU rows measure the unreleased changes listed in the changelog. A second
+process that reused the populated cache took 0.67–1.46 s for its first CPU
+call. CUDA was not timed again because another job was using the GPU; its
+v0.5.0 first calls took 28.5, 30.0 and 32.8 s, and its warm ranges were
+0.29–0.30, 0.43–0.48 and 1.40–1.72 s.
 
-The last column gives the November 29 reference measurements on the same
-machine. At every pitch, both backends matched the v0.4.0 SHA-256 digests
-for the dense words and the combined sparse brick coordinates and words.
+| Pitch | Padded grid | Backend | First call (s) | Warm median (s) | Warm min–max (s) | v0.5.0 warm median (s) | v0.4.0 warm median (s) |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 1/64 | 130³ | CPU | 51.6 | 0.18 | 0.17–0.19 | 0.77 | 8.91 |
+| 1/64 | 130³ | CUDA | – | – | – | 0.30 | 4.04 |
+| 1/128 | 258³ | CPU | 52.4 | 0.27 | 0.26–0.28 | 1.43 | 7.97 |
+| 1/128 | 258³ | CUDA | – | – | – | 0.44 | 2.19 |
+| 1/256 | 514³ | CPU | 52.1 | 1.00 | 0.96–1.02 | 4.82 | 13.28 |
+| 1/256 | 514³ | CUDA | – | – | – | 1.44 | 4.97 |
+
+The v0.4.0 column gives the November 29 reference measurements on the same
+machine. At every pitch, the CPU backend and a single CUDA check matched the
+v0.5.0 SHA-256 digests for the dense words and the combined sparse brick
+coordinates and words. v0.5.0 had matched the v0.4.0 digests on both
+backends.
 
 ### Gyroid timing breakdown
 
@@ -59,14 +66,18 @@ needs exact arithmetic.
 
 | Pitch | Float32 uncertain (CPU / CUDA) | Resolved by exact arithmetic (CPU / CUDA) |
 |---|---:|---:|
-| 1/64 | 116 / 116 | 18 / 18 |
-| 1/128 | 1,399 / 1,400 | 23 / 23 |
-| 1/256 | 10,569 / 10,571 | 86 / 86 |
+| 1/64 | 116 / 116 | 17 / 17 |
+| 1/128 | 1,399 / 1,400 | 22 / 22 |
+| 1/256 | 10,569 / 10,571 | 84 / 84 |
+
+v0.5.0 sent 18, 23 and 86 columns to exact arithmetic. The float64 stage no
+longer escalates a column only because two of its crossings lie close
+together.
 
 Each ray gets its candidate triangles from a tile of 16 × 16 columns.
-Before doing rational arithmetic, the exact resolver now skips triangles
-whose projected bounding box misses the voxel center. The inclusive bounds
-retain edge hits and vertical faces.
+The float64 and exact stages skip triangles whose projected bounding box
+misses the voxel center. The inclusive bounds retain edge hits and vertical
+faces.
 
 The following profile describes v0.4.0, which sent every candidate in the tile
 to the rational evaluator. In a separate CPU pass, the average number of candidates per ray
@@ -127,15 +138,19 @@ the timer. The 256³ grid had origin `(-10, -10, -10)` and pitch `20/256`.
 Each mesh was centered at its bounding-box midpoint and scaled to a longest
 extent of 18.
 
-| Mesh | Triangles | Backend | v0.4.0 (s) | Updated (s) |
-|---|---:|---|---:|---:|
-| Screwdriver STL | 4,854 | CPU | 7.91 | 0.64 |
-| Screwdriver STL | 4,854 | CUDA | 7.73 | 0.64 |
-| Icosphere, 8 subdivisions | 1,310,720 | CPU | 56.32 | 4.82 |
-| Icosphere, 8 subdivisions | 1,310,720 | CUDA | 20.48 | 3.16 |
+| Mesh | Triangles | Backend | v0.4.0 (s) | v0.5.0 (s) | Unreleased (s) |
+|---|---:|---|---:|---:|---:|
+| Screwdriver STL | 4,854 | CPU | 7.91 | 0.64 | 0.022 |
+| Screwdriver STL | 4,854 | CUDA | 7.73 | 0.64 | – |
+| Icosphere, 8 subdivisions | 1,310,720 | CPU | 56.32 | 4.82 | 0.60 |
+| Icosphere, 8 subdivisions | 1,310,720 | CUDA | 20.48 | 3.16 | – |
 
-On the icosphere, validation accounted for 2.19 s of the updated CPU call
-and 2.51 s of the CUDA call. A separate comparison on the same grid matched
+On the icosphere, validation accounted for 2.19 s of the v0.5.0 CPU call
+and 2.51 s of the CUDA call. In the unreleased CPU column, which gives the
+median of five calls, validation took 0.34 s. The unreleased screwdriver call
+resolved its 428 uncertain columns in float64, where v0.5.0 sent 410 of them
+to exact arithmetic. The dense digests matched v0.5.0. CUDA was not timed
+again because another job was using the GPU. A separate comparison on the same grid matched
 v0.4.0's dense words, sparse brick coordinates, sparse words and expanded
 dense bytes for the box, icosphere and eight STL files on both backends.
 The bear and Thinker also passed basic cleanup and validation. The Thinker
@@ -174,6 +189,11 @@ cover the five calls after the first.
 | 1/64 | 130 × 130 × 18 | CUDA | 31.6 | 63.3 | 49.2–103.5 | 13.5 |
 | 1/128 | 258 × 258 × 34 | CPU | 39.9 | 115.4 | 79.8–159.4 | 403.7 |
 | 1/128 | 258 × 258 × 34 | CUDA | 29.1 | 66.4 | 65.3–67.4 | 145.5 |
+
+The table above measures v0.5.0. With the unreleased CPU changes, the CPU
+warm medians fell to 4.7 ms (4.2–5.4 ms) at pitch 1/64 and 11.4 ms
+(10.5–12.6 ms) at pitch 1/128. The first calls with empty caches took 55.5
+and 56.1 s, and the output digests matched v0.5.0.
 
 The November 28 v0.4.0 reference was faster on the coarse CUDA torus.
 Its five warm calls ranged from 12.8 to 116.6 ms. The output hashes matched

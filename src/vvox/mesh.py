@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import TypeAlias
 
@@ -24,20 +25,51 @@ MeshInput: TypeAlias = RawMeshInput | PreparedMesh
 _WELD_FRACTION = 1e-8
 _MAX_HOLE_FILL_VOLUME_CHANGE = 0.5
 _MAX_MESHFIX_VOLUME_CHANGE = 0.01
+# Below this size NumPy inspection takes well under 0.1 s, less than loading
+# the optional compiled kernels in a new process.
+_COMPILED_INSPECTION_FACES = 50_000
 
 
-@dataclass(frozen=True)
 class MeshData:
-    path: Path | None
-    triangles_world: np.ndarray
-    bounds_min: np.ndarray
-    bounds_max: np.ndarray
-    repair_report: MeshRepairReport
-    prepared_mesh: PreparedMesh | None = None
+    """Backend-neutral view of a prepared mesh in world coordinates.
+
+    ``triangles_world`` is gathered from the prepared vertices on first use
+    when it is not supplied, so voxelization can transform the shared
+    vertices once instead of every triangle corner.
+    """
+
+    def __init__(
+        self,
+        path: Path | None,
+        triangles_world: np.ndarray | None,
+        bounds_min: np.ndarray,
+        bounds_max: np.ndarray,
+        repair_report: MeshRepairReport,
+        prepared_mesh: PreparedMesh | None = None,
+    ) -> None:
+        if triangles_world is None and prepared_mesh is None:
+            raise ValueError("MeshData needs triangles_world or a prepared mesh")
+        self.path = path
+        self._triangles_world = triangles_world
+        self.bounds_min = bounds_min
+        self.bounds_max = bounds_max
+        self.repair_report = repair_report
+        self.prepared_mesh = prepared_mesh
+
+    @property
+    def triangles_world(self) -> np.ndarray:
+        if self._triangles_world is None:
+            prepared = self.prepared_mesh
+            self._triangles_world = prepared.vertices[prepared.faces].astype(
+                np.float64, copy=False
+            )
+        return self._triangles_world
 
     @property
     def triangle_count(self) -> int:
-        return int(self.triangles_world.shape[0])
+        if self._triangles_world is None:
+            return self.prepared_mesh.triangle_count
+        return int(self._triangles_world.shape[0])
 
 
 def prepare_mesh(source: MeshInput, *, repair: bool = True) -> PreparedMesh:
@@ -88,12 +120,16 @@ def prepare_mesh(source: MeshInput, *, repair: bool = True) -> PreparedMesh:
                 repaired, [], inspected, volume_origin, volume_floor
             )
             final_mesh = repaired
-            volume_issue = volume_issue or _volume_change_issue(
-                after_cleanup.signed_volume,
-                final.signed_volume,
-                volume_floor,
-                _MAX_MESHFIX_VOLUME_CHANGE,
-                "MeshFix",
+            volume_issue = (
+                volume_issue
+                or _volume_change_issue(
+                    after_cleanup.signed_volume,
+                    final.signed_volume,
+                    volume_floor,
+                    _MAX_MESHFIX_VOLUME_CHANGE,
+                    "MeshFix",
+                )
+                or _enclosed_volume_issue(final, volume_floor, "MeshFix")
             )
             actions.append(
                 MeshRepairAction(
@@ -212,20 +248,14 @@ def load_mesh(source: MeshInput, *, repair: bool = True) -> MeshData:
     """Return the backend-neutral view of a raw or already-prepared mesh."""
 
     prepared = prepare_mesh(source, repair=repair)
-    triangles = prepared.vertices[prepared.faces].astype(np.float64, copy=False)
-    if triangles.ndim != 3 or triangles.shape[1:] != (3, 3):
-        raise InvalidMeshError(
-            "Failed to extract triangle vertices from the mesh",
-            repair_report=prepared.repair_report,
-        )
-
-    bounds_min = triangles.reshape(-1, 3).min(axis=0)
-    bounds_max = triangles.reshape(-1, 3).max(axis=0)
+    used = np.zeros(len(prepared.vertices), dtype=bool)
+    used[prepared.faces.ravel()] = True
+    corners = prepared.vertices[used] if not used.all() else prepared.vertices
     return MeshData(
         path=None if prepared.source_path is None else Path(prepared.source_path),
-        triangles_world=triangles,
-        bounds_min=bounds_min.astype(np.float64, copy=False),
-        bounds_max=bounds_max.astype(np.float64, copy=False),
+        triangles_world=None,
+        bounds_min=corners.min(axis=0).astype(np.float64, copy=False),
+        bounds_max=corners.max(axis=0).astype(np.float64, copy=False),
         repair_report=prepared.repair_report,
         prepared_mesh=prepared,
     )
@@ -296,14 +326,45 @@ def _load_stl(path: Path):
     return trimesh.Trimesh(**facets, process=False)
 
 
+@lru_cache(maxsize=1)
+def _inspection_kernels():
+    try:
+        from vvox import _inspect_numba
+    except ImportError:
+        return None
+    return _inspect_numba
+
+
 def inspect_mesh(mesh, volume_origin: np.ndarray | None = None) -> MeshInspection:
     faces = np.asarray(mesh.faces, dtype=np.int64)
     vertices = np.asarray(mesh.vertices, dtype=np.float64)
 
-    component_count = _component_count_from_faces(faces)
-    boundary_edges, nonmanifold_edge_count, consistent = _edge_incidence_counts(faces)
+    kernels = None
+    if (
+        faces.ndim == 2
+        and faces.shape[1] == 3
+        and len(faces) >= _COMPILED_INSPECTION_FACES
+        # The compiled kernels do not check indices; NumPy raises instead.
+        and faces.min() >= 0
+        and faces.max() < len(vertices)
+    ):
+        kernels = _inspection_kernels()
+    if kernels is not None:
+        vertex_count = int(faces.max()) + 1
+        component_count, *table, duplicate_face_count = kernels.topology(
+            faces, vertex_count
+        )
+        component_count = int(component_count)
+        duplicate_face_count = int(duplicate_face_count)
+        edges = _EdgeTable(*table)
+    else:
+        kernels = None
+        component_count = _component_count_from_faces(faces)
+        edges = _edge_table(faces)
+    boundary_edges = edges.boundary_edges()
     boundary_edge_count = len(boundary_edges)
-    triangles = vertices[faces]
+    nonmanifold_edge_count = edges.nonmanifold_count()
+    consistent = edges.consistent()
     if volume_origin is None:
         volume_origin = (
             vertices.min(axis=0) + np.ptp(vertices, axis=0) / 2
@@ -316,15 +377,22 @@ def inspect_mesh(mesh, volume_origin: np.ndarray | None = None) -> MeshInspectio
             volume_origin += (vertices[boundary_edges] - volume_origin).mean(
                 axis=(0, 1)
             )
-    normals = np.cross(
-        triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
-    )
-    degenerate_face_count = int(np.count_nonzero(_degenerate_faces(triangles, normals)))
-    signed_volume = float(
-        np.einsum("ij,ij->", triangles[:, 0] - volume_origin, normals) / 6
-    )
-    face_keys = np.sort(trimesh.grouping.hashable_rows(np.sort(faces, axis=1)))
-    duplicate_face_count = int(np.count_nonzero(face_keys[1:] == face_keys[:-1]))
+    if kernels is not None:
+        degenerate_face_count, signed_volume = kernels.face_measures(
+            vertices, faces, np.asarray(volume_origin, dtype=np.float64)
+        )
+        degenerate_face_count = int(degenerate_face_count)
+        signed_volume = float(signed_volume)
+    else:
+        corners = _face_corners(vertices, faces)
+        normals = _face_normals(*corners)
+        degenerate_face_count = int(
+            np.count_nonzero(_degenerate_faces(corners, normals))
+        )
+        signed_volume = float(
+            np.einsum("ij,ij->", corners[0] - volume_origin, normals) / 6
+        )
+        duplicate_face_count = _duplicate_face_count(faces)
     broken_face_count = _broken_face_count(mesh)
 
     return MeshInspection(
@@ -400,6 +468,15 @@ def triangles_to_voxel_space(
     mesh: MeshData, origin_xyz: tuple[float, float, float], pitch: float
 ) -> np.ndarray:
     origin = np.asarray(origin_xyz, dtype=np.float64)
+    if (
+        getattr(mesh, "_triangles_world", None) is None
+        and mesh.prepared_mesh is not None
+    ):
+        # The same float64 operations per coordinate as below, applied once
+        # per shared vertex before gathering the float32 corners.
+        prepared = mesh.prepared_mesh
+        vertices = ((prepared.vertices - origin) / float(pitch)).astype(np.float32)
+        return vertices[prepared.faces]
     relative = (
         np.asarray(mesh.triangles_world, dtype=np.float64) - origin[None, None, :]
     ) / float(pitch)
@@ -504,11 +581,11 @@ def _cleanup_topology(
 
     degenerate_removed = 0
     if inspection.degenerate_face_count:
-        triangles = working.triangles
-        normals = np.cross(
-            triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
+        corners = _face_corners(
+            np.asarray(working.vertices, dtype=np.float64),
+            np.asarray(working.faces, dtype=np.int64),
         )
-        degenerate = _degenerate_faces(triangles, normals)
+        degenerate = _degenerate_faces(corners, _face_normals(*corners))
         degenerate_removed = int(degenerate.sum())
         if degenerate_removed:
             working.update_faces(~degenerate)
@@ -588,6 +665,10 @@ def _cleanup_topology(
             else "Face winding did not require adjustment.",
         )
     )
+    if filled_holes:
+        volume_issue = volume_issue or _enclosed_volume_issue(
+            inspection, volume_floor, "Hole filling"
+        )
 
     return inspection, volume_issue
 
@@ -624,6 +705,28 @@ def _volume_change_issue(
     )
 
 
+def _enclosed_volume_issue(
+    inspection: MeshInspection, floor: float, stage: str
+) -> str | None:
+    """Refuse a surface that a repair stage closed around no volume.
+
+    Capping a flat open sheet gives a closed two-sided surface that voxelizes
+    to nothing. A closed input with zero total volume is not checked here.
+    """
+    if (
+        inspection.face_count
+        and inspection.closed_for_winding
+        and inspection.signed_volume is not None
+        and abs(inspection.signed_volume) <= floor
+    ):
+        return (
+            f"{stage} closed the surface without enclosing any volume "
+            f"(signed estimate {inspection.signed_volume:.3g}); the input may be "
+            "an open sheet."
+        )
+    return None
+
+
 def _remove_duplicate_faces(mesh) -> int:
     faces = np.asarray(mesh.faces)
     keys = trimesh.grouping.hashable_rows(np.sort(faces, axis=1))
@@ -652,38 +755,116 @@ def _component_count_from_faces(faces: np.ndarray) -> int:
     used[faces] = True
     roots = faces
     while len(roots):
-        lowest = roots.min(axis=1)
+        lowest = np.minimum(np.minimum(roots[:, 0], roots[:, 1]), roots[:, 2])
         for corner in roots.T:
             np.minimum.at(parents, corner, lowest)
         # Compress whole paths before joining the remaining components.
-        while not np.array_equal(parents, parents[parents]):
-            parents = parents[parents]
+        while True:
+            grandparents = parents[parents]
+            if np.array_equal(grandparents, parents):
+                break
+            parents = grandparents
         roots = parents[roots]
         roots = roots[(roots[:, 0] != roots[:, 1]) | (roots[:, 1] != roots[:, 2])]
     return int(np.count_nonzero(used & (parents == vertices)))
 
 
-def _edge_incidence_counts(faces: np.ndarray) -> tuple[np.ndarray, int, bool]:
+@dataclass(frozen=True)
+class _EdgeTable:
+    """Undirected edges with their total and low-to-high directed uses."""
+
+    low: np.ndarray
+    high: np.ndarray
+    counts: np.ndarray
+    forward: np.ndarray
+
+    @property
+    def net(self) -> np.ndarray:
+        """Forward minus reverse uses; zero for every edge of a closed surface."""
+        return 2 * self.forward - self.counts
+
+    def boundary_edges(self) -> np.ndarray:
+        single = self.counts == 1
+        return np.column_stack((self.low[single], self.high[single]))
+
+    def nonmanifold_count(self) -> int:
+        return int(np.count_nonzero(self.counts > 2))
+
+    def consistent(self) -> bool:
+        if not len(self.counts):
+            return False
+        return bool(np.all((self.counts == 1) | (self.net == 0)))
+
+
+def _edge_table(faces: np.ndarray) -> _EdgeTable:
+    empty = np.empty(0, dtype=np.int64)
     if faces.ndim != 2 or faces.shape[1] != 3 or faces.size == 0:
-        return np.empty((0, 2), dtype=np.int64), 0, False
+        return _EdgeTable(empty, empty, empty, empty)
 
-    start, end = faces.ravel(), faces[:, [1, 2, 0]].ravel()
-    edges = np.column_stack((np.minimum(start, end), np.maximum(start, end)))
-    _, groups, counts = np.unique(
-        trimesh.grouping.hashable_rows(edges), return_inverse=True, return_counts=True
+    start = faces.ravel()
+    end = np.roll(faces, -1, axis=1).ravel()
+    low = np.minimum(start, end)
+    high = np.maximum(start, end)
+    vertex_count = int(faces.max()) + 1
+    if vertex_count < 2**31:
+        # One sorted integer per directed use: the edge, then its direction.
+        keys = (low * vertex_count + high) * 2 + (start < end)
+        keys.sort()
+        edge_keys = keys >> 1
+        first = np.flatnonzero(
+            np.concatenate(([True], edge_keys[1:] != edge_keys[:-1]))
+        )
+        counts = np.diff(np.append(first, len(keys)))
+        forward = np.add.reduceat(keys & 1, first)
+        unique = edge_keys[first]
+        return _EdgeTable(
+            unique // vertex_count, unique % vertex_count, counts, forward
+        )
+
+    edges, groups, counts = np.unique(
+        np.column_stack((low, high)), axis=0, return_inverse=True, return_counts=True
     )
+    groups = groups.reshape(-1)
     forward = np.bincount(groups[start < end], minlength=len(counts))
-    boundary = edges[counts[groups] == 1] if np.any(counts == 1) else edges[:0]
-    nonmanifold = int(np.count_nonzero(counts > 2))
-    consistent = bool(np.all((counts == 1) | (2 * forward == counts)))
-    return boundary, nonmanifold, consistent
+    return _EdgeTable(edges[:, 0], edges[:, 1], counts, forward)
 
 
-def _degenerate_faces(triangles: np.ndarray, normals: np.ndarray) -> np.ndarray:
+def _face_corners(vertices: np.ndarray, faces: np.ndarray):
+    return vertices[faces[:, 0]], vertices[faces[:, 1]], vertices[faces[:, 2]]
+
+
+def _face_normals(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
+    return np.cross(b - a, c - a)
+
+
+def _duplicate_face_count(faces: np.ndarray) -> int:
+    """Faces whose corner set repeats an earlier face, in either direction."""
+    if faces.ndim != 2 or faces.shape[1] != 3 or len(faces) < 2:
+        return 0
+    a, b, c = faces.T
+    low = np.minimum(np.minimum(a, b), c)
+    high = np.maximum(np.maximum(a, b), c)
+    middle = a + b + c - low - high
+    vertex_count = int(high.max()) + 1
+    if vertex_count < 2**21:
+        keys = (low * vertex_count + middle) * vertex_count + high
+        keys.sort()
+        return int(np.count_nonzero(keys[1:] == keys[:-1]))
+    _, counts = np.unique(
+        np.column_stack((low, middle, high)), axis=0, return_counts=True
+    )
+    return int(len(faces) - len(counts))
+
+
+def _degenerate_faces(corners, normals: np.ndarray) -> np.ndarray:
     # A small well-shaped triangle can be a valid part of a much larger mesh.
     # Compare its area to its own squared extent in the same coordinate units.
-    scale = np.ptp(triangles, axis=1).max(axis=1)
-    return np.max(np.abs(normals), axis=1) <= (64 * np.finfo(float).eps) * scale * scale
+    a, b, c = corners
+    span = np.maximum(np.maximum(a, b), c) - np.minimum(np.minimum(a, b), c)
+    scale = np.maximum(np.maximum(span[:, 0], span[:, 1]), span[:, 2])
+    size = np.abs(normals)
+    size = np.maximum(np.maximum(size[:, 0], size[:, 1]), size[:, 2])
+    return size <= (64 * np.finfo(float).eps) * scale * scale
 
 
 def _broken_face_count(mesh) -> int:

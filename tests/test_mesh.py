@@ -273,6 +273,43 @@ def test_hole_filling_rejects_double_sided_caps_on_disjoint_triangles():
     assert not report.repair_succeeded
 
 
+def _flat_fan(sides: int, apex_height: float = 0.0) -> trimesh.Trimesh:
+    angles = np.arange(sides) * 2 * np.pi / sides
+    rim = np.column_stack([np.cos(angles), np.sin(angles), np.zeros(sides)])
+    vertices = np.vstack([[0.0, 0.0, apex_height], rim])
+    faces = [[0, 1 + i, 1 + (i + 1) % sides] for i in range(sides)]
+    return trimesh.Trimesh(vertices, faces, process=False)
+
+
+@pytest.mark.parametrize("sides", [3, 4])
+def test_hole_filling_rejects_a_cap_that_encloses_no_volume(sides):
+    with pytest.raises(InvalidMeshError, match="without enclosing any volume"):
+        prepare_mesh(_flat_fan(sides), repair=False)
+
+
+def test_hole_filling_keeps_a_cap_that_encloses_volume():
+    report = prepare_mesh(_flat_fan(4, apex_height=1.0), repair=False).repair_report
+    assert report.repair_succeeded
+    assert abs(report.final.signed_volume) == pytest.approx(2 / 3)
+
+
+def test_meshfix_rejects_a_closed_surface_without_volume(monkeypatch):
+    corners = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]
+    sheet = trimesh.Trimesh(corners, [(0, 1, 3), (0, 3, 2)], process=False)
+    # Both sides of the square, split along different diagonals.
+    two_sided = trimesh.Trimesh(
+        corners, [(0, 1, 3), (0, 3, 2), (0, 2, 1), (1, 2, 3)], process=False
+    )
+    monkeypatch.setattr(mesh_module, "_apply_meshfix", lambda *_: two_sided)
+    with pytest.raises(
+        InvalidMeshError, match="MeshFix closed the surface without enclosing"
+    ) as error:
+        prepare_mesh(sheet)
+    report = error.value.repair_report
+    assert report.attempted_repair and report.final.closed_for_winding
+    assert not report.repair_succeeded
+
+
 @pytest.mark.parametrize("factor", [1.0, 0.98])
 def test_meshfix_checks_volume_against_a_planar_missing_cap(monkeypatch, factor):
     solid = trimesh.creation.cylinder(radius=1.0, height=2.0, sections=12)
