@@ -37,7 +37,7 @@ calls. The driver counted occupied voxels and hashed the packed outputs after
 timing. To reproduce the cold-start setup, point `NUMBA_CACHE_DIR`,
 `CUPY_CACHE_DIR`, and `CUDA_CACHE_PATH` at empty directories for each command.
 
-The CPU rows measure the unreleased changes listed in the changelog. A second
+The CPU rows measure v0.6.0. A second
 process that reused the populated cache took 0.67–1.46 s for its first CPU
 call. CUDA was not timed again because another job was using the GPU; its
 v0.5.0 first calls took 28.5, 30.0 and 32.8 s, and its warm ranges were
@@ -138,7 +138,7 @@ the timer. The 256³ grid had origin `(-10, -10, -10)` and pitch `20/256`.
 Each mesh was centered at its bounding-box midpoint and scaled to a longest
 extent of 18.
 
-| Mesh | Triangles | Backend | v0.4.0 (s) | v0.5.0 (s) | Unreleased (s) |
+| Mesh | Triangles | Backend | v0.4.0 (s) | v0.5.0 (s) | v0.6.0 (s) |
 |---|---:|---|---:|---:|---:|
 | Screwdriver STL | 4,854 | CPU | 7.91 | 0.64 | 0.022 |
 | Screwdriver STL | 4,854 | CUDA | 7.73 | 0.64 | – |
@@ -146,8 +146,8 @@ extent of 18.
 | Icosphere, 8 subdivisions | 1,310,720 | CUDA | 20.48 | 3.16 | – |
 
 On the icosphere, validation accounted for 2.19 s of the v0.5.0 CPU call
-and 2.51 s of the CUDA call. In the unreleased CPU column, which gives the
-median of five calls, validation took 0.34 s. The unreleased screwdriver call
+and 2.51 s of the CUDA call. In the v0.6.0 CPU column, which gives the
+median of five calls, validation took 0.34 s. The v0.6.0 screwdriver call
 resolved its 428 uncertain columns in float64, where v0.5.0 sent 410 of them
 to exact arithmetic. The dense digests matched v0.5.0. CUDA was not timed
 again because another job was using the GPU. A separate comparison on the same grid matched
@@ -190,7 +190,7 @@ cover the five calls after the first.
 | 1/128 | 258 × 258 × 34 | CPU | 39.9 | 115.4 | 79.8–159.4 | 403.7 |
 | 1/128 | 258 × 258 × 34 | CUDA | 29.1 | 66.4 | 65.3–67.4 | 145.5 |
 
-The table above measures v0.5.0. With the unreleased CPU changes, the CPU
+The table above measures v0.5.0. With v0.6.0, the CPU
 warm medians fell to 4.7 ms (4.2–5.4 ms) at pitch 1/64 and 11.4 ms
 (10.5–12.6 ms) at pitch 1/128. The first calls with empty caches took 55.5
 and 56.1 s, and the output digests matched v0.5.0.

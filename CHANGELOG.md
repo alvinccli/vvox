@@ -4,7 +4,7 @@ Notable user-facing changes to `vvox` are recorded here. The project follows
 [Semantic Versioning](https://semver.org/) for its distribution version and
 separately records voxelization semantics in result diagnostics.
 
-## Unreleased
+## 0.6.0 - 2026-12-06
 
 - Remove the optional MeshFix repair stage, the `repair` extra, the `repair`
   argument of `prepare_mesh`, `load_mesh`, `voxelize_mesh` and
