@@ -187,9 +187,7 @@ the numerical noise floor. It is also rejected when it closes the surface
 around no volume, as when capping a flat open sheet. Preparation also checks
 the final surface for coincident caps and degenerate faces. A mesh that is
 still open, unbalanced or inconsistently wound after cleanup raises
-`InvalidMeshError` with the report attached. The report keeps the
-`attempted_repair` and `repair_backend` fields for compatibility; they are
-always `False` and `None`.
+`InvalidMeshError` with the report attached.
 
 `result.diagnostics` records:
 

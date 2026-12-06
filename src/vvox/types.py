@@ -160,8 +160,6 @@ class MeshRepairReport:
     initial: MeshInspection
     after_cleanup: MeshInspection
     final: MeshInspection
-    attempted_repair: bool
-    repair_backend: str | None
     repair_succeeded: bool
     actions: tuple[MeshRepairAction, ...] = ()
     notes: tuple[str, ...] = ()
@@ -226,8 +224,6 @@ class MeshRepairReport:
 
     def to_dict(self) -> dict[str, object]:
         return {
-            "attempted_repair": self.attempted_repair,
-            "repair_backend": self.repair_backend,
             "repair_succeeded": self.repair_succeeded,
             "volume_change_fraction": self.volume_change_fraction,
             "issues_found": list(self.issues_found),

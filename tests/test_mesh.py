@@ -81,7 +81,6 @@ def test_load_mesh_normalizes_stl_box_without_topology_repair():
     assert report.issues_found == ()
     assert report.repair_succeeded
     assert report.final.watertight
-    assert not report.attempted_repair
     assert any(
         action.name == "merge_vertices" and action.applied for action in report.actions
     )
@@ -213,7 +212,6 @@ def test_closed_boxes_can_share_an_edge():
     assert report.final.closed_for_winding and not report.final.watertight
     assert report.final.nonmanifold_edge_count == 1
     assert report.final.signed_volume == pytest.approx(2.0)
-    assert not report.attempted_repair
     validated = validate_prepared_mesh(prepared.to_mesh_arrays())
     np.testing.assert_array_equal(validated.faces, prepared.faces)
 
@@ -226,7 +224,7 @@ def test_an_isolated_opposite_face_pair_leaves_no_repairable_surface():
         prepare_mesh(mesh)
     report = error.value.repair_report
     assert report.final.face_count == 0
-    assert not report.attempted_repair and not report.repair_succeeded
+    assert not report.repair_succeeded
 
 
 def test_even_edge_incidence_requires_equal_forward_and_reverse_uses():
@@ -330,7 +328,6 @@ def test_load_mesh_preserves_watertight_disconnected_components(multi_solid_asci
     assert report.issues_found == ("multiple_components",)
     assert report.remaining_issues == ("multiple_components",)
     assert report.repair_succeeded
-    assert not report.attempted_repair
     assert report.final.component_count == 2
     assert loaded.triangle_count == 24
     assert loaded.bounds_min.tolist() == [-0.5, -0.5, -1.5]
@@ -390,7 +387,6 @@ def test_cleanup_rejects_a_hole_it_cannot_close():
     with pytest.raises(InvalidMeshError, match="re-export the mesh") as error:
         prepare_mesh(opened)
     report = error.value.repair_report
-    assert not report.attempted_repair and report.repair_backend is None
     assert report.final == report.after_cleanup
     assert report.final.boundary_edge_count == 12
 

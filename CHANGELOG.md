@@ -4,6 +4,12 @@ Notable user-facing changes to `vvox` are recorded here. The project follows
 [Semantic Versioning](https://semver.org/) for its distribution version and
 separately records voxelization semantics in result diagnostics.
 
+## Unreleased
+
+- Remove `attempted_repair` and `repair_backend` from `MeshRepairReport` and
+  from its `to_dict()` output, including `mesh_repair` in `metadata.json`.
+  They were always `false` and `null` after MeshFix was removed in 0.6.0.
+
 ## 0.6.0 - 2026-12-06
 
 - Remove the optional MeshFix repair stage, the `repair` extra, the `repair`

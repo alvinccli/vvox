@@ -110,8 +110,6 @@ def prepare_mesh(source: MeshInput) -> PreparedMesh:
         initial=initial,
         after_cleanup=after_cleanup,
         final=after_cleanup,
-        attempted_repair=False,
-        repair_backend=None,
         repair_succeeded=after_cleanup.valid_for_voxelization and volume_issue is None,
         actions=tuple(actions),
         notes=tuple(notes),
@@ -163,8 +161,6 @@ def validate_prepared_mesh(source: MeshArrays) -> PreparedMesh:
         initial=inspection,
         after_cleanup=inspection,
         final=inspection,
-        attempted_repair=False,
-        repair_backend=None,
         repair_succeeded=inspection.valid_for_voxelization,
         actions=(
             MeshRepairAction(
