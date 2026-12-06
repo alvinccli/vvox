@@ -177,7 +177,6 @@ def test_mesh_repair_report_fix_counts():
     )
     report = MeshRepairReport(
         initial=initial,
-        after_cleanup=initial,
         final=final,
         repair_succeeded=True,
     )

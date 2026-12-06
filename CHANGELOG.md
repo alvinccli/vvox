@@ -6,6 +6,9 @@ separately records voxelization semantics in result diagnostics.
 
 ## 0.7.0 - 2026-12-06
 
+- Remove `after_cleanup` from `MeshRepairReport` and from its `to_dict()`
+  output. Without MeshFix it always equaled `final`. `fix_counts`,
+  `issues_found` and the CLI summary now compare `initial` with `final`.
 - Remove `attempted_repair` and `repair_backend` from `MeshRepairReport` and
   from its `to_dict()` output, including `mesh_repair` in `metadata.json`.
   They were always `false` and `null` after MeshFix was removed in 0.6.0.

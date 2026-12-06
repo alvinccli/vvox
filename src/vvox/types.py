@@ -158,7 +158,6 @@ class MeshRepairAction:
 @dataclass(frozen=True)
 class MeshRepairReport:
     initial: MeshInspection
-    after_cleanup: MeshInspection
     final: MeshInspection
     repair_succeeded: bool
     actions: tuple[MeshRepairAction, ...] = ()
@@ -175,7 +174,7 @@ class MeshRepairReport:
     def issues_found(self) -> tuple[str, ...]:
         seen: set[str] = set()
         ordered: list[str] = []
-        for issue in (*self.initial.issues, *self.after_cleanup.issues):
+        for issue in (*self.initial.issues, *self.final.issues):
             if issue not in seen:
                 seen.add(issue)
                 ordered.append(issue)
@@ -192,32 +191,18 @@ class MeshRepairReport:
 
     @property
     def fix_counts(self) -> dict[str, int]:
-        initial = self.initial
-        cleanup = self.after_cleanup
-        final = self.final
+        initial, final = self.initial, self.final
+
+        def reduced(field: str) -> int:
+            return max(getattr(initial, field) - getattr(final, field), 0)
+
         return {
-            "components_closed": max(initial.component_count, cleanup.component_count)
-            - final.component_count,
-            "boundary_edges_closed": max(
-                initial.boundary_edge_count, cleanup.boundary_edge_count
-            )
-            - final.boundary_edge_count,
-            "nonmanifold_edges_removed": max(
-                initial.nonmanifold_edge_count, cleanup.nonmanifold_edge_count
-            )
-            - final.nonmanifold_edge_count,
-            "degenerate_faces_removed": max(
-                initial.degenerate_face_count, cleanup.degenerate_face_count
-            )
-            - final.degenerate_face_count,
-            "duplicate_faces_removed": max(
-                initial.duplicate_face_count, cleanup.duplicate_face_count
-            )
-            - final.duplicate_face_count,
-            "broken_faces_removed": max(
-                initial.broken_face_count, cleanup.broken_face_count
-            )
-            - final.broken_face_count,
+            "components_closed": reduced("component_count"),
+            "boundary_edges_closed": reduced("boundary_edge_count"),
+            "nonmanifold_edges_removed": reduced("nonmanifold_edge_count"),
+            "degenerate_faces_removed": reduced("degenerate_face_count"),
+            "duplicate_faces_removed": reduced("duplicate_face_count"),
+            "broken_faces_removed": reduced("broken_face_count"),
             "vertex_count_delta": final.vertex_count - initial.vertex_count,
             "face_count_delta": final.face_count - initial.face_count,
         }
@@ -231,7 +216,6 @@ class MeshRepairReport:
             "remaining_issues": list(self.remaining_issues),
             "fix_counts": self.fix_counts,
             "initial": self.initial.to_dict(),
-            "after_cleanup": self.after_cleanup.to_dict(),
             "final": self.final.to_dict(),
             "actions": [action.to_dict() for action in self.actions],
             "notes": list(self.notes),

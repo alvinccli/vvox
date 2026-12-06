@@ -33,18 +33,6 @@ def test_write_result_creates_metadata_dense_file_and_repair_report():
             watertight=False,
             winding_consistent=True,
         ),
-        after_cleanup=MeshInspection(
-            vertex_count=8,
-            face_count=12,
-            component_count=2,
-            boundary_edge_count=4,
-            nonmanifold_edge_count=0,
-            degenerate_face_count=0,
-            duplicate_face_count=0,
-            broken_face_count=0,
-            watertight=False,
-            winding_consistent=True,
-        ),
         final=MeshInspection(
             vertex_count=8,
             face_count=12,

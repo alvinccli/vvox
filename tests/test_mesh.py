@@ -387,7 +387,6 @@ def test_cleanup_rejects_a_hole_it_cannot_close():
     with pytest.raises(InvalidMeshError, match="re-export the mesh") as error:
         prepare_mesh(opened)
     report = error.value.repair_report
-    assert report.final == report.after_cleanup
     assert report.final.boundary_edge_count == 12
 
 

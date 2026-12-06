@@ -139,23 +139,7 @@ def _print_repair_summary(report: MeshRepairReport, *, stream: TextIO) -> None:
     fixed_issues = _format_issue_codes(report.fixed_issues)
     remaining_issues = _format_issue_codes(report.remaining_issues)
     fix_counts = report.fix_counts
-
-    observed_components = max(
-        report.initial.component_count, report.after_cleanup.component_count
-    )
-    observed_boundary_edges = max(
-        report.initial.boundary_edge_count, report.after_cleanup.boundary_edge_count
-    )
-    observed_nonmanifold = max(
-        report.initial.nonmanifold_edge_count,
-        report.after_cleanup.nonmanifold_edge_count,
-    )
-    observed_degenerate = max(
-        report.initial.degenerate_face_count, report.after_cleanup.degenerate_face_count
-    )
-    observed_duplicate = max(
-        report.initial.duplicate_face_count, report.after_cleanup.duplicate_face_count
-    )
+    initial, final = report.initial, report.final
 
     print("Mesh repair summary:", file=stream)
     print(f"  issues found: {issues_found}", file=stream)
@@ -163,15 +147,15 @@ def _print_repair_summary(report: MeshRepairReport, *, stream: TextIO) -> None:
     print(f"  remaining issues: {remaining_issues}", file=stream)
     print(
         "  topology: "
-        f"components {observed_components}->{report.final.component_count}, "
-        f"boundary edges {observed_boundary_edges}->{report.final.boundary_edge_count}, "
-        f"non-manifold edges {observed_nonmanifold}->{report.final.nonmanifold_edge_count}",
+        f"components {initial.component_count}->{final.component_count}, "
+        f"boundary edges {initial.boundary_edge_count}->{final.boundary_edge_count}, "
+        f"non-manifold edges {initial.nonmanifold_edge_count}->{final.nonmanifold_edge_count}",
         file=stream,
     )
     print(
         "  geometry: "
-        f"degenerate faces {observed_degenerate}->{report.final.degenerate_face_count}, "
-        f"duplicate faces {observed_duplicate}->{report.final.duplicate_face_count}, "
+        f"degenerate faces {initial.degenerate_face_count}->{final.degenerate_face_count}, "
+        f"duplicate faces {initial.duplicate_face_count}->{final.duplicate_face_count}, "
         f"faces delta {fix_counts['face_count_delta']}, vertices delta {fix_counts['vertex_count_delta']}",
         file=stream,
     )

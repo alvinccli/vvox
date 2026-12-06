@@ -95,22 +95,21 @@ def prepare_mesh(source: MeshInput) -> PreparedMesh:
     volume_floor = float(np.max(upper - lower)) ** 3 * np.finfo(float).eps * 64
     initial = inspect_mesh(working)
     volume_origin = np.asarray(initial.volume_reference_xyz)
-    after_cleanup, volume_issue = _cleanup_topology(
+    final, volume_issue = _cleanup_topology(
         working, actions, initial, volume_origin, volume_floor
     )
 
     if volume_issue:
         notes.append(volume_issue)
-    elif after_cleanup.face_count and not after_cleanup.valid_for_voxelization:
+    elif final.face_count and not final.valid_for_voxelization:
         notes.append(
             "Basic cleanup could not fix the remaining issues; repair or re-export "
             "the mesh in a geometry tool."
         )
     report = MeshRepairReport(
         initial=initial,
-        after_cleanup=after_cleanup,
-        final=after_cleanup,
-        repair_succeeded=after_cleanup.valid_for_voxelization and volume_issue is None,
+        final=final,
+        repair_succeeded=final.valid_for_voxelization and volume_issue is None,
         actions=tuple(actions),
         notes=tuple(notes),
     )
@@ -159,7 +158,6 @@ def validate_prepared_mesh(source: MeshArrays) -> PreparedMesh:
     inspection = inspect_mesh(inspection_mesh)
     report = MeshRepairReport(
         initial=inspection,
-        after_cleanup=inspection,
         final=inspection,
         repair_succeeded=inspection.valid_for_voxelization,
         actions=(
