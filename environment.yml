@@ -12,7 +12,3 @@ dependencies:
   - cuda-nvrtc-dev=12.9
   - pip:
       - -e .[cpu,cuda,dev]
-
-# Optional advanced mesh repair tooling is intentionally left out of the default env.
-# Add it only if you want best-effort repair for hard non-watertight meshes:
-#   micromamba install -y -p .\.micromamba -c conda-forge pymeshfix

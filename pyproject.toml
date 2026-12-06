@@ -46,9 +46,6 @@ dev = [
   "ruff",
   "twine",
 ]
-repair = [
-  "pymeshfix>=0.18",
-]
 
 [project.scripts]
 vvox = "vvox.cli:main"

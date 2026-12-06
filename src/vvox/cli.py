@@ -25,7 +25,7 @@ ISSUE_LABELS = {
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vvox",
-        description="CPU/CUDA voxelizer for STL/OBJ/3MF meshes with automatic repair.",
+        description="CPU/CUDA voxelizer for STL/OBJ/3MF meshes with automatic cleanup.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -87,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     voxelize_parser.add_argument(
         "--no-repair",
         action="store_true",
-        help="Use basic cleanup only and skip advanced MeshFix repair.",
+        help="Ignored. vvox no longer runs MeshFix; the flag is kept so existing commands still work.",
     )
     return parser
 
@@ -114,7 +114,6 @@ def main() -> None:
                     backend=args.backend,
                     device=args.device,
                     memory_limit_gb=args.memory_limit_gb,
-                    repair=not args.no_repair,
                 )
             else:
                 result = voxelize_mesh(
@@ -125,7 +124,6 @@ def main() -> None:
                     device=args.device,
                     padding_voxels=args.padding_voxels,
                     memory_limit_gb=args.memory_limit_gb,
-                    repair=not args.no_repair,
                 )
         except InvalidMeshError as exc:
             if exc.repair_report is not None:
@@ -182,17 +180,7 @@ def _print_repair_summary(report: MeshRepairReport, *, stream: TextIO) -> None:
         f"faces delta {fix_counts['face_count_delta']}, vertices delta {fix_counts['vertex_count_delta']}",
         file=stream,
     )
-    if report.attempted_repair:
-        backend = report.repair_backend or "unknown"
-        print(
-            f"  advanced repair: attempted via {backend}, success={report.repair_succeeded}",
-            file=stream,
-        )
-    else:
-        print(
-            f"  advanced repair: not needed, success={report.repair_succeeded}",
-            file=stream,
-        )
+    print(f"  accepted: {report.repair_succeeded}", file=stream)
 
     applied_actions = [action.detail for action in report.actions if action.applied]
     if applied_actions:

@@ -24,7 +24,6 @@ MeshInput: TypeAlias = RawMeshInput | PreparedMesh
 # the first vertex in each bin.
 _WELD_FRACTION = 1e-8
 _MAX_HOLE_FILL_VOLUME_CHANGE = 0.5
-_MAX_MESHFIX_VOLUME_CHANGE = 0.01
 # Below this size NumPy inspection takes well under 0.1 s, less than loading
 # the optional compiled kernels in a new process.
 _COMPILED_INSPECTION_FACES = 50_000
@@ -73,7 +72,11 @@ class MeshData:
 
 
 def prepare_mesh(source: MeshInput, *, repair: bool = True) -> PreparedMesh:
-    """Normalize and validate a mesh once for reuse by downstream algorithms."""
+    """Normalize and validate a mesh once for reuse by downstream algorithms.
+
+    ``repair`` is accepted for compatibility and has no effect. It used to allow
+    an optional MeshFix pass, which is no longer part of vvox.
+    """
 
     if isinstance(source, PreparedMesh):
         return source
@@ -100,85 +103,31 @@ def prepare_mesh(source: MeshInput, *, repair: bool = True) -> PreparedMesh:
         working, actions, initial, volume_origin, volume_floor
     )
 
-    attempted_repair = False
-    repair_backend: str | None = None
-    final_mesh = working
-    final = after_cleanup
-
-    if (
-        repair
-        and after_cleanup.face_count
-        and not volume_issue
-        and not after_cleanup.valid_for_voxelization
-    ):
-        attempted_repair = True
-        repair_backend = "pymeshfix"
-        try:
-            repaired = _apply_meshfix(working, trimesh)
-            inspected = inspect_mesh(repaired, volume_origin)
-            final, volume_issue = _cleanup_topology(
-                repaired, [], inspected, volume_origin, volume_floor
-            )
-            final_mesh = repaired
-            volume_issue = (
-                volume_issue
-                or _volume_change_issue(
-                    after_cleanup.signed_volume,
-                    final.signed_volume,
-                    volume_floor,
-                    _MAX_MESHFIX_VOLUME_CHANGE,
-                    "MeshFix",
-                )
-                or _enclosed_volume_issue(final, volume_floor, "MeshFix")
-            )
-            actions.append(
-                MeshRepairAction(
-                    name="meshfix_repair",
-                    applied=True,
-                    detail="Ran pymeshfix with joincomp=False and remove_smallest_components=False.",
-                )
-            )
-        except ImportError:
-            notes.append(
-                "Advanced repair was skipped because pymeshfix is not installed in this environment."
-            )
-            actions.append(
-                MeshRepairAction(
-                    name="meshfix_repair",
-                    applied=False,
-                    detail="pymeshfix is unavailable in the current environment.",
-                )
-            )
-        except Exception as exc:
-            notes.append(f"Advanced repair backend failed: {exc}")
-            actions.append(
-                MeshRepairAction(
-                    name="meshfix_repair",
-                    applied=False,
-                    detail=f"pymeshfix failed with: {exc}",
-                )
-            )
-
     if volume_issue:
         notes.append(volume_issue)
+    elif after_cleanup.face_count and not after_cleanup.valid_for_voxelization:
+        notes.append(
+            "Basic cleanup could not fix the remaining issues; repair or re-export "
+            "the mesh in a geometry tool."
+        )
     report = MeshRepairReport(
         initial=initial,
         after_cleanup=after_cleanup,
-        final=final,
-        attempted_repair=attempted_repair,
-        repair_backend=repair_backend,
-        repair_succeeded=final.valid_for_voxelization and volume_issue is None,
+        final=after_cleanup,
+        attempted_repair=False,
+        repair_backend=None,
+        repair_succeeded=after_cleanup.valid_for_voxelization and volume_issue is None,
         actions=tuple(actions),
         notes=tuple(notes),
     )
 
-    faces = np.asarray(final_mesh.faces, dtype=np.int64)
+    faces = np.asarray(working.faces, dtype=np.int64)
     if faces.ndim != 2 or faces.shape[1] != 3:
         raise InvalidMeshError(
             "Only triangle meshes are supported", repair_report=report
         )
 
-    vertices = np.asarray(final_mesh.vertices, dtype=np.float64)
+    vertices = np.asarray(working.vertices, dtype=np.float64)
     if not np.isfinite(vertices).all():
         raise InvalidMeshError(
             "Mesh contains non-finite coordinates", repair_report=report
@@ -673,24 +622,6 @@ def _cleanup_topology(
     return inspection, volume_issue
 
 
-def _apply_meshfix(mesh, trimesh_module):
-    try:
-        from pymeshfix import MeshFix
-    except ImportError as exc:
-        raise ImportError("pymeshfix is not installed") from exc
-
-    fixer = MeshFix(np.asarray(mesh.vertices), np.asarray(mesh.faces))
-    fixer.repair(joincomp=False, remove_smallest_components=False)
-    repaired = trimesh_module.Trimesh(
-        vertices=np.asarray(fixer.points),
-        faces=np.asarray(fixer.faces),
-        process=False,
-        validate=False,
-    )
-    repaired = _ensure_triangle_mesh(repaired, [])
-    return _normalize_import_mesh(repaired, []) if len(repaired.faces) else repaired
-
-
 def _volume_change_issue(
     before: float | None, after: float | None, floor: float, limit: float, stage: str
 ) -> str | None:
@@ -708,7 +639,7 @@ def _volume_change_issue(
 def _enclosed_volume_issue(
     inspection: MeshInspection, floor: float, stage: str
 ) -> str | None:
-    """Refuse a surface that a repair stage closed around no volume.
+    """Refuse a surface that hole filling closed around no volume.
 
     Capping a flat open sheet gives a closed two-sided surface that voxelizes
     to nothing. A closed input with zero total volume is not checked here.

@@ -8,8 +8,8 @@ simulation. Load an STL, OBJ, or 3MF file, or pass a
 
 - **Repair common mesh defects before voxelizing.** Built-in cleanup merges
   duplicate vertices, removes duplicate or degenerate triangles, and can
-  close small holes and correct inconsistent face winding. The optional
-  MeshFix pass can help with larger gaps. [See what changed in the repair report](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#inspect-a-mesh-repair)
+  close small holes and correct inconsistent face winding. A mesh that is
+  still open afterwards is rejected with a list of what remains. [See what changed in the repair report](https://github.com/alvinccli/vvox/blob/v0.5.0/README.md#inspect-a-mesh-repair)
 - **Match your simulation or image grid.** Supply the shape, origin, and voxel
   size to align the mask with an existing grid of cubic voxels, or let `vvox`
   fit the grid to the mesh. Use `prepare_mesh` once to reuse the same geometry
@@ -85,21 +85,13 @@ least one installed backend. With both installed, `backend="auto"` prefers
 an available CUDA device. Set `backend="cpu"` or `backend="cuda"` to choose
 explicitly.
 
-If open or unbalanced edges remain after standard cleanup, the optional
-`repair` extra lets `vvox` try MeshFix. Edge-touching closed solids can pass
-basic cleanup directly. The repair report records volume estimates before and
-after each stage. MeshFix results that change estimated volume magnitude by
-more than 1% are rejected when the initial estimate is measurable. A repair
-that closes a flat open sheet into a surface without volume is also rejected.
+Mesh cleanup needs no extra packages. Edge-touching closed solids pass
+cleanup directly. If open or unbalanced edges remain after cleanup, `vvox`
+rejects the mesh and the repair report lists what remains; repair the mesh in
+a geometry tool or export it again. The report records volume estimates before
+and after cleanup. Hole filling that closes a flat open sheet into a surface
+without volume is rejected.
 [Mesh preparation and repair reporting](https://github.com/alvinccli/vvox/blob/v0.5.0/docs/usage.md#mesh-preparation-and-reuse)
-
-To install MeshFix alongside the CPU backend, run
-
-```console
-python -m pip install "vvox[cpu,repair]"
-```
-
-See the [MeshFix licensing and research citation terms](https://github.com/pyvista/pymeshfix/blob/main/README.rst#algorithm-and-citation-policy).
 
 ## Python quick start
 

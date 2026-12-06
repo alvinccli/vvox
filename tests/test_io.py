@@ -57,12 +57,12 @@ def test_write_result_creates_metadata_dense_file_and_repair_report():
             watertight=True,
             winding_consistent=True,
         ),
-        attempted_repair=True,
-        repair_backend="pymeshfix",
+        attempted_repair=False,
+        repair_backend=None,
         repair_succeeded=True,
         actions=(
             MeshRepairAction(
-                name="meshfix_repair", applied=True, detail="Closed the mesh."
+                name="fill_small_holes", applied=True, detail="Closed the mesh."
             ),
         ),
     )

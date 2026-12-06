@@ -37,7 +37,7 @@ module, and executable without translating between separate labels.
 
 ## Preparation is an explicit reusable boundary
 
-Loading, normalization, cleanup, optional repair, and voxelization are distinct
+Loading, normalization, cleanup, and voxelization are distinct
 operations. `prepare_mesh(...)` returns an immutable `PreparedMesh` that can be
 reused on multiple grids. `validate_prepared_mesh(...)` supports frameworks
 that already own a neutral prepared-surface representation and rejects any
@@ -127,15 +127,18 @@ backend can build outputs using its own efficient internal representation.
 a full dense result, and CUDA does not need unnecessary full-grid transfers to
 the host.
 
-## Repair is conservative, optional, and reported
+## Cleanup is conservative and reported
 
-Basic import normalization and safe cleanup are part of normal mesh
-preparation. Advanced repair is optional because it adds a large dependency and
-can make more substantial geometric changes. Every preparation returns a
-structured report describing inspections, actions, and remaining issues.
+Import normalization and safe cleanup are part of normal mesh preparation.
+`vvox` does not attempt larger repairs such as remeshing or closing large holes,
+which can change the geometry substantially. A mesh that cleanup cannot make
+closed and consistently wound is rejected so it can be repaired at its source.
+Every preparation returns a structured report describing inspections, actions,
+and remaining issues.
 
-**Advantages:** valid meshes do not require a heavyweight repair stack, callers
-can audit geometry changes, and irreparable inputs fail with actionable context.
+**Advantages:** `vvox` needs no heavyweight or copyleft repair stack, callers
+can audit every geometry change, and irreparable inputs fail with actionable
+context instead of being silently reshaped.
 
 ## Python execution is in-memory; persistence is explicit
 

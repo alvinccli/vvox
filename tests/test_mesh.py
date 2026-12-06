@@ -206,7 +206,7 @@ def test_cleanup_cancels_opposite_fins_and_keeps_the_net_face_orientation():
     validate_prepared_mesh(prepared.to_mesh_arrays())
 
 
-def test_closed_boxes_can_share_an_edge_without_meshfix():
+def test_closed_boxes_can_share_an_edge():
     first = trimesh.creation.box()
     second = first.copy().apply_translation((1.0, 1.0, 0.0))
     prepared = prepare_mesh(trimesh.util.concatenate((first, second)))
@@ -293,46 +293,6 @@ def test_hole_filling_keeps_a_cap_that_encloses_volume():
     assert abs(report.final.signed_volume) == pytest.approx(2 / 3)
 
 
-def test_meshfix_rejects_a_closed_surface_without_volume(monkeypatch):
-    corners = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0)]
-    sheet = trimesh.Trimesh(corners, [(0, 1, 3), (0, 3, 2)], process=False)
-    # Both sides of the square, split along different diagonals.
-    two_sided = trimesh.Trimesh(
-        corners, [(0, 1, 3), (0, 3, 2), (0, 2, 1), (1, 2, 3)], process=False
-    )
-    monkeypatch.setattr(mesh_module, "_apply_meshfix", lambda *_: two_sided)
-    with pytest.raises(
-        InvalidMeshError, match="MeshFix closed the surface without enclosing"
-    ) as error:
-        prepare_mesh(sheet)
-    report = error.value.repair_report
-    assert report.attempted_repair and report.final.closed_for_winding
-    assert not report.repair_succeeded
-
-
-@pytest.mark.parametrize("factor", [1.0, 0.98])
-def test_meshfix_checks_volume_against_a_planar_missing_cap(monkeypatch, factor):
-    solid = trimesh.creation.cylinder(radius=1.0, height=2.0, sections=12)
-    solid.apply_translation((100.0, -50.0, 120.0))
-    opened = solid.copy()
-    opened.update_faces(opened.face_normals[:, 2] < 0.99)
-    candidate = solid.copy()
-    candidate.apply_scale(factor)
-    monkeypatch.setattr(mesh_module, "_apply_meshfix", lambda *_: candidate)
-    if factor == 1.0:
-        report = prepare_mesh(opened).repair_report
-        assert report.repair_succeeded
-    else:
-        with pytest.raises(
-            InvalidMeshError, match="MeshFix changed the estimated volume"
-        ) as error:
-            prepare_mesh(opened)
-        report = error.value.repair_report
-        assert not report.repair_succeeded
-    assert report.attempted_repair
-    assert report.to_dict()["volume_change_fraction"] == pytest.approx(factor**3 - 1.0)
-
-
 def test_oppositely_wound_closed_parts_can_have_zero_total_signed_volume():
     first = trimesh.creation.box()
     second = first.copy().apply_translation((3.0, 0.0, 0.0))
@@ -350,9 +310,7 @@ def test_load_mesh_rejects_scene_input():
 
 
 @pytest.mark.parametrize("multi_solid_ascii", [False, True])
-def test_load_mesh_preserves_watertight_disconnected_components(
-    monkeypatch, multi_solid_ascii
-):
+def test_load_mesh_preserves_watertight_disconnected_components(multi_solid_ascii):
     work = Path(".vvox-runtime/test-mesh-components")
     work.mkdir(parents=True, exist_ok=True)
     lower = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
@@ -368,13 +326,6 @@ def test_load_mesh_preserves_watertight_disconnected_components(
         )
     else:
         combined.export(mesh_path)
-
-    def fail_meshfix(*args, **kwargs):
-        raise AssertionError(
-            "watertight disconnected components should not require advanced repair"
-        )
-
-    monkeypatch.setattr(mesh_module, "_apply_meshfix", fail_meshfix)
 
     loaded = load_mesh(mesh_path)
     report = loaded.repair_report
@@ -435,34 +386,15 @@ def test_load_mesh_reports_irreparable_mesh():
     assert "non_watertight" in report.remaining_issues
 
 
-def test_load_mesh_reports_missing_optional_pymeshfix(monkeypatch):
-    work = Path(".vvox-runtime/test-mesh-missing-repair")
-    work.mkdir(parents=True, exist_ok=True)
-    mesh = trimesh.Trimesh(
-        vertices=np.array(
-            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float64
-        ),
-        faces=np.array([[0, 1, 2]], dtype=np.int64),
-        process=False,
-    )
-    mesh_path = work / "missing-repair.stl"
-    mesh.export(mesh_path)
-
-    def _missing_meshfix(*args, **kwargs):
-        raise ImportError("pymeshfix is not installed")
-
-    monkeypatch.setattr(mesh_module, "_apply_meshfix", _missing_meshfix)
-
-    with pytest.raises(InvalidMeshError) as exc_info:
-        load_mesh(mesh_path)
-
-    report = exc_info.value.repair_report
-    assert report is not None
-    assert report.attempted_repair
-    assert report.repair_backend == "pymeshfix"
-    assert any(
-        "pymeshfix is unavailable" in action.detail
-        for action in report.actions
-        if action.name == "meshfix_repair"
-    )
-    assert any("pymeshfix is not installed" in note for note in report.notes)
+@pytest.mark.parametrize("repair", [True, False])
+def test_repair_flag_is_accepted_but_runs_no_further_repair(repair):
+    # Basic hole filling closes only three- and four-edge holes.
+    opened = trimesh.creation.cylinder(radius=1.0, height=2.0, sections=12)
+    opened.update_faces(opened.face_normals[:, 2] < 0.99)
+    with pytest.raises(InvalidMeshError, match="re-export the mesh") as error:
+        prepare_mesh(opened, repair=repair)
+    report = error.value.repair_report
+    assert not report.attempted_repair and report.repair_backend is None
+    assert report.final == report.after_cleanup
+    assert report.final.boundary_edge_count == 12
+    assert report.to_dict()["repair_backend"] is None

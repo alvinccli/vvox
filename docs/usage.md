@@ -13,12 +13,9 @@ CuPy, initialize CUDA, or require Numba.
 | `python -m pip install "vvox[cpu]"` | Portable Numba CPU execution |
 | `python -m pip install "vvox[cuda]"` | NVIDIA CUDA execution on Windows or Linux |
 | `python -m pip install "vvox[cpu,cuda]"` | Both backends with automatic selection |
-| `python -m pip install "vvox[cpu,repair]"` | CPU plus optional advanced mesh repair |
 
 The base dependencies include NumPy, Trimesh, NetworkX, and lxml. NetworkX and
-lxml are included because Trimesh needs them for 3MF input. `pymeshfix` is kept
-in the optional `repair` extra because it brings a substantially larger repair
-stack and is not needed for already valid meshes.
+lxml are included because Trimesh needs them for 3MF input.
 
 For an editable source installation:
 
@@ -66,9 +63,11 @@ not modified.
 
 ## Mesh preparation and reuse
 
-Preparation normalizes imported geometry, removes safe topology defects, checks
-watertightness and winding, and optionally attempts advanced repair. Its
-structured report records what was observed and changed.
+Preparation normalizes imported geometry, removes safe topology defects, and
+checks watertightness and winding. Its structured report records what was
+observed and changed. The `repair` argument of `prepare_mesh`, `voxelize_mesh`
+and `voxelize_mesh_on_grid` is accepted for compatibility and has no effect;
+`vvox` no longer runs MeshFix.
 
 Vertex welding uses a rounding grid anchored at the mesh minimum, with spacing
 of `1e-8` times the largest axis extent. The first vertex in each cell supplies
@@ -84,7 +83,7 @@ from vvox import MeshArrays, prepare_mesh, voxelize_mesh
 
 mesh = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
 arrays = MeshArrays(vertices=mesh.vertices, faces=mesh.faces)
-prepared = prepare_mesh(arrays, repair=True)
+prepared = prepare_mesh(arrays)
 
 coarse = voxelize_mesh(prepared, pitch=0.1, outputs=("dense",))
 fine = voxelize_mesh(prepared, pitch=0.05, outputs=("dense",))
@@ -173,25 +172,26 @@ estimated backend working set exceeds a caller-defined host or device budget.
 
 ## Reports and diagnostics
 
-`result.repair_report` describes input inspection, cleanup actions, optional
-repair, remaining issues, and before/after topology counts.
+`result.repair_report` describes input inspection, cleanup actions, remaining
+issues, and before/after topology counts.
 
 Each inspection includes a signed volume in the cube of the mesh's length
 unit. `volume_change_fraction` compares the magnitudes of the initial and
 final estimates. Open surfaces have an estimate that depends on the reference
 point. The report gives this point as `volume_reference_xyz`. Preparation
 uses the mean of boundary edge endpoints when present and keeps that reference
-throughout repair. A single planar missing cap contributes zero volume about
+throughout cleanup. A single planar missing cap contributes zero volume about
 this point. Oppositely wound components can cancel in the total.
 
-Basic hole filling rejects a change greater than 50% in estimated volume
-magnitude for an initially consistently wound surface. MeshFix rejects a
-change greater than 1% relative to the input to that stage. The comparison
-applies when the starting magnitude exceeds the numerical noise floor. Either
-stage is also rejected when it closes the surface around no volume, as when
-capping a flat open sheet. Preparation also checks the final surface for coincident caps and degenerate
-faces. A rejected repair raises `InvalidMeshError` with the report attached.
-`repair=False` uses basic cleanup alone.
+Hole filling rejects a change greater than 50% in estimated volume magnitude
+for an initially consistently wound surface when the starting magnitude exceeds
+the numerical noise floor. It is also rejected when it closes the surface
+around no volume, as when capping a flat open sheet. Preparation also checks
+the final surface for coincident caps and degenerate faces. A mesh that is
+still open, unbalanced or inconsistently wound after cleanup raises
+`InvalidMeshError` with the report attached. The report keeps the
+`attempted_repair` and `repair_backend` fields for compatibility; they are
+always `False` and `None`.
 
 `result.diagnostics` records:
 
@@ -235,12 +235,12 @@ vvox voxelize input.stl --pitch 0.1 --backend cpu --shape-xyz 128 96 64 --origin
 Useful options include:
 
 - `--device INDEX` for CUDA device selection;
-- `--memory-limit-gb N` for an estimated working-memory cap;
-- `--padding-voxels N` in auto-grid mode; and
-- `--no-repair` to accept only meshes that pass basic cleanup.
+- `--memory-limit-gb N` for an estimated working-memory cap; and
+- `--padding-voxels N` in auto-grid mode.
 
 Run `vvox voxelize --help` for the complete interface. `--shape-xyz` and
-`--origin-xyz` must be supplied together.
+`--origin-xyz` must be supplied together. `--no-repair` is still accepted but
+has no effect.
 
 ## CUDA runtime and cache behavior
 
@@ -292,9 +292,9 @@ with `backend="cuda"`. The expected output is `64` followed by `cuda`.
 
 ### A mesh cannot be repaired
 
-Inspect `MeshRepairReport` or the CLI repair summary. Install the `repair` extra
-for advanced repair, or repair the source mesh in a dedicated geometry tool.
-`--no-repair` is useful when an upstream workflow guarantees a validated mesh.
+Inspect `MeshRepairReport` or the CLI repair summary to see which issues remain.
+Cleanup closes only small holes, so repair the source mesh in a dedicated
+geometry tool or export it again from the source model.
 
 ### CPU startup is slower on the first call
 

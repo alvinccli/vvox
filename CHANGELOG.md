@@ -6,6 +6,12 @@ separately records voxelization semantics in result diagnostics.
 
 ## Unreleased
 
+- Remove the optional MeshFix repair stage and the `repair` extra. MeshFix and
+  pymeshfix are GPL-licensed, which does not fit the BSD-3-Clause license of
+  `vvox`. A mesh that basic cleanup cannot close is now always rejected with a
+  report. The `repair` argument and the CLI `--no-repair` flag are still
+  accepted but have no effect, and reports always give `attempted_repair` as
+  `false` and `repair_backend` as `null`.
 - Evaluate each triangle on the CPU only at the column centers inside its
   projected bounding box, sort crossings within each column, sweep each column
   in time proportional to its crossings, and pack dense and sparse words in
@@ -25,8 +31,8 @@ separately records voxelization semantics in result diagnostics.
   the first CPU call.
 - Speed up mesh inspection, with compiled kernels for meshes of 50,000 faces
   or more when Numba is installed.
-- Refuse a mesh when hole filling or MeshFix closes it around no volume, such
-  as a flat fan whose rim is a triangle or quad. Such a surface previously
+- Refuse a mesh when hole filling closes it around no volume, such as a flat
+  fan whose rim is a triangle or quad. Such a surface previously
   passed validation and voxelized to an empty grid.
 
 ## 0.5.0 - 2026-12-05

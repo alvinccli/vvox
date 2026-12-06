@@ -36,13 +36,6 @@ After changing dependencies or package metadata, refresh the editable install:
 micromamba run -p ./.micromamba python -m pip install -e ".[cpu,cuda,dev]"
 ```
 
-Advanced repair is intentionally excluded from the default environment. Add it
-only when developing or qualifying that path:
-
-```console
-micromamba run -p ./.micromamba python -m pip install -e ".[cpu,cuda,dev,repair]"
-```
-
 ## Smaller development environments
 
 A CPU-only contributor can use any Python 3.11+ environment:
