@@ -93,7 +93,7 @@ def test_load_mesh_supports_3mf():
     mesh_path = work / "box.3mf"
     _write_minimal_3mf(mesh_path)
 
-    loaded = load_mesh(mesh_path, repair=False)
+    loaded = load_mesh(mesh_path)
 
     assert loaded.triangle_count == 12
     assert loaded.repair_report.repair_succeeded
@@ -111,7 +111,7 @@ def test_load_mesh_accepts_trimesh_without_mutating_caller():
     original_vertices = np.asarray(mesh.vertices).copy()
     original_faces = np.asarray(mesh.faces).copy()
 
-    loaded = load_mesh(mesh, repair=False)
+    loaded = load_mesh(mesh)
 
     assert loaded.path is None
     assert loaded.triangle_count == 12
@@ -125,7 +125,7 @@ def test_load_mesh_accepts_mesh_arrays():
     box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
     mesh = MeshArrays(vertices=box.vertices, faces=box.faces)
 
-    loaded = load_mesh(mesh, repair=False)
+    loaded = load_mesh(mesh)
 
     assert loaded.path is None
     assert loaded.triangle_count == 12
@@ -137,7 +137,7 @@ def test_prepare_mesh_exposes_the_final_immutable_indexed_surface():
     vertices = np.vstack((np.asarray(box.vertices), [[9.0, 9.0, 9.0]]))
     source = MeshArrays(vertices=vertices, faces=box.faces)
 
-    prepared = prepare_mesh(source, repair=False)
+    prepared = prepare_mesh(source)
 
     assert isinstance(prepared, PreparedMesh)
     assert prepared.source_path is None
@@ -155,7 +155,6 @@ def test_load_mesh_reuses_prepared_mesh_without_second_cleanup(monkeypatch):
     box = trimesh.creation.box(extents=(1.0, 1.0, 1.0))
     prepared = prepare_mesh(
         MeshArrays(vertices=box.vertices, faces=box.faces),
-        repair=False,
     )
 
     def fail_coercion(*args, **kwargs):
@@ -199,7 +198,7 @@ def test_cleanup_cancels_opposite_fins_and_keeps_the_net_face_orientation():
     tip = len(box.vertices)
     vertices = np.vstack((box.vertices, [[2.0, 2.0, 2.0]]))
     faces = np.vstack((box.faces, [b, c, a], [b, a, c], [a, b, tip], [b, a, tip]))
-    prepared = prepare_mesh(MeshArrays(vertices, faces), repair=False)
+    prepared = prepare_mesh(MeshArrays(vertices, faces))
     np.testing.assert_array_equal(prepared.vertices, box.vertices)
     np.testing.assert_array_equal(prepared.faces, box.faces)
     assert prepared.repair_report.final.watertight
@@ -252,7 +251,7 @@ def test_corner_welding_and_small_faces_are_unit_invariant(scale):
     vertices = trimesh.creation.box().triangles.reshape(-1, 3).copy()
     vertices += np.random.default_rng(13).uniform(-1e-9, 1e-9, vertices.shape)
     faces = np.arange(len(vertices)).reshape(-1, 3)
-    prepared = prepare_mesh(MeshArrays(vertices * scale, faces), repair=False)
+    prepared = prepare_mesh(MeshArrays(vertices * scale, faces))
     assert len(prepared.vertices) == 8 and len(prepared.faces) == 12
     assert prepared.repair_report.final.signed_volume / scale**3 == pytest.approx(1.0)
     validate_prepared_mesh(prepared.to_mesh_arrays())
@@ -265,9 +264,7 @@ def test_hole_filling_rejects_double_sided_caps_on_disjoint_triangles():
     vertices = torus.triangles.reshape(-1, 3).copy()
     vertices += np.random.default_rng(17).normal(0.0, 1e-4, vertices.shape)
     with pytest.raises(InvalidMeshError) as error:
-        prepare_mesh(
-            MeshArrays(vertices, np.arange(len(vertices)).reshape(-1, 3)), repair=False
-        )
+        prepare_mesh(MeshArrays(vertices, np.arange(len(vertices)).reshape(-1, 3)))
     report = error.value.repair_report
     assert report.final.duplicate_face_count or report.final.boundary_edge_count
     assert not report.repair_succeeded
@@ -284,11 +281,11 @@ def _flat_fan(sides: int, apex_height: float = 0.0) -> trimesh.Trimesh:
 @pytest.mark.parametrize("sides", [3, 4])
 def test_hole_filling_rejects_a_cap_that_encloses_no_volume(sides):
     with pytest.raises(InvalidMeshError, match="without enclosing any volume"):
-        prepare_mesh(_flat_fan(sides), repair=False)
+        prepare_mesh(_flat_fan(sides))
 
 
 def test_hole_filling_keeps_a_cap_that_encloses_volume():
-    report = prepare_mesh(_flat_fan(4, apex_height=1.0), repair=False).repair_report
+    report = prepare_mesh(_flat_fan(4, apex_height=1.0)).repair_report
     assert report.repair_succeeded
     assert abs(report.final.signed_volume) == pytest.approx(2 / 3)
 
@@ -297,7 +294,7 @@ def test_oppositely_wound_closed_parts_can_have_zero_total_signed_volume():
     first = trimesh.creation.box()
     second = first.copy().apply_translation((3.0, 0.0, 0.0))
     second.invert()
-    prepared = prepare_mesh(trimesh.util.concatenate((first, second)), repair=False)
+    prepared = prepare_mesh(trimesh.util.concatenate((first, second)))
     assert prepared.repair_report.final.signed_volume == pytest.approx(0.0)
     assert prepared.repair_report.final.component_count == 2
 
@@ -386,15 +383,18 @@ def test_load_mesh_reports_irreparable_mesh():
     assert "non_watertight" in report.remaining_issues
 
 
-@pytest.mark.parametrize("repair", [True, False])
-def test_repair_flag_is_accepted_but_runs_no_further_repair(repair):
+def test_cleanup_rejects_a_hole_it_cannot_close():
     # Basic hole filling closes only three- and four-edge holes.
     opened = trimesh.creation.cylinder(radius=1.0, height=2.0, sections=12)
     opened.update_faces(opened.face_normals[:, 2] < 0.99)
     with pytest.raises(InvalidMeshError, match="re-export the mesh") as error:
-        prepare_mesh(opened, repair=repair)
+        prepare_mesh(opened)
     report = error.value.repair_report
     assert not report.attempted_repair and report.repair_backend is None
     assert report.final == report.after_cleanup
     assert report.final.boundary_edge_count == 12
-    assert report.to_dict()["repair_backend"] is None
+
+
+def test_repair_argument_was_removed():
+    with pytest.raises(TypeError):
+        prepare_mesh(trimesh.creation.box(), repair=False)

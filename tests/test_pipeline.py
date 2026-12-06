@@ -41,7 +41,7 @@ def test_voxelize_3mf_uses_robust_v2_resolution(tmp_path, backend):
     trimesh.creation.box(extents=(2.0, 2.0, height)).export(mesh_path)
 
     result = voxelize_mesh(
-        mesh_path, pitch=1.0, outputs=("dense", "sparse"), backend=backend, repair=False
+        mesh_path, pitch=1.0, outputs=("dense", "sparse"), backend=backend
     )
 
     assert result.dense is not None

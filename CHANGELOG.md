@@ -6,12 +6,14 @@ separately records voxelization semantics in result diagnostics.
 
 ## Unreleased
 
-- Remove the optional MeshFix repair stage and the `repair` extra. MeshFix and
+- Remove the optional MeshFix repair stage, the `repair` extra, the `repair`
+  argument of `prepare_mesh`, `load_mesh`, `voxelize_mesh` and
+  `voxelize_mesh_on_grid`, and the CLI `--no-repair` flag. MeshFix and
   pymeshfix are GPL-licensed, which does not fit the BSD-3-Clause license of
   `vvox`. A mesh that basic cleanup cannot close is now always rejected with a
-  report. The `repair` argument and the CLI `--no-repair` flag are still
-  accepted but have no effect, and reports always give `attempted_repair` as
-  `false` and `repair_backend` as `null`.
+  report. Callers that pass `repair=` must drop it. Reports keep
+  `attempted_repair` and `repair_backend`, which are always `false` and
+  `null`.
 - Evaluate each triangle on the CPU only at the column centers inside its
   projected bounding box, sort crossings within each column, sweep each column
   in time proportional to its crossings, and pack dense and sparse words in

@@ -21,7 +21,7 @@ def test_edge_touching_boxes_fill_both_solids_on_a_fixed_grid(backend):
         pytest.importorskip("numba")
     first = trimesh.creation.box()
     second = first.copy().apply_translation((1.0, 1.0, 0.0))
-    mesh = prepare_mesh(trimesh.util.concatenate((first, second)), repair=False)
+    mesh = prepare_mesh(trimesh.util.concatenate((first, second)))
     validated = validate_prepared_mesh(mesh.to_mesh_arrays())
     result = voxelize_mesh_on_grid(
         validated,
@@ -31,7 +31,6 @@ def test_edge_touching_boxes_fill_both_solids_on_a_fixed_grid(backend):
         outputs=("dense", "sparse"),
         backend=backend,
         device=0,
-        repair=False,
     )
     expected = np.zeros((5, 5, 3), dtype=np.uint8)
     expected[:3, :3, :3] = 1
@@ -84,7 +83,7 @@ def test_voxelize_mesh_on_grid_uses_caller_grid(monkeypatch):
     )
     observed = {}
 
-    monkeypatch.setattr(pipeline, "load_mesh", lambda path, repair=True: mesh)
+    monkeypatch.setattr(pipeline, "load_mesh", lambda path: mesh)
 
     class FakeBackend:
         name = "cpu"

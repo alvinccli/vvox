@@ -30,10 +30,9 @@ def voxelize_mesh(
     device: int = 0,
     padding_voxels: int = 1,
     memory_limit_gb: float | None = None,
-    repair: bool = True,
 ) -> VoxelizationResult:
     requested_outputs = _normalize_outputs(outputs)
-    mesh = load_mesh(path, repair=repair)
+    mesh = load_mesh(path)
     shape_xyz, origin_xyz = derive_grid(
         mesh.bounds_min, mesh.bounds_max, pitch, padding_voxels
     )
@@ -58,10 +57,9 @@ def voxelize_mesh_on_grid(
     backend: BackendName | str = "auto",
     device: int = 0,
     memory_limit_gb: float | None = None,
-    repair: bool = True,
 ) -> VoxelizationResult:
     requested_outputs = _normalize_outputs(outputs)
-    mesh = load_mesh(path, repair=repair)
+    mesh = load_mesh(path)
     shape, origin, normalized_pitch = normalize_grid(shape_xyz, origin_xyz, pitch)
     metadata = GridMetadata(
         shape_xyz=shape,

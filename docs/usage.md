@@ -65,9 +65,7 @@ not modified.
 
 Preparation normalizes imported geometry, removes safe topology defects, and
 checks watertightness and winding. Its structured report records what was
-observed and changed. The `repair` argument of `prepare_mesh`, `voxelize_mesh`
-and `voxelize_mesh_on_grid` is accepted for compatibility and has no effect;
-`vvox` no longer runs MeshFix.
+observed and changed.
 
 Vertex welding uses a rounding grid anchored at the mesh minimum, with spacing
 of `1e-8` times the largest axis extent. The first vertex in each cell supplies
@@ -239,8 +237,7 @@ Useful options include:
 - `--padding-voxels N` in auto-grid mode.
 
 Run `vvox voxelize --help` for the complete interface. `--shape-xyz` and
-`--origin-xyz` must be supplied together. `--no-repair` is still accepted but
-has no effect.
+`--origin-xyz` must be supplied together.
 
 ## CUDA runtime and cache behavior
 

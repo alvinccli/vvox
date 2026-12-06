@@ -71,12 +71,8 @@ class MeshData:
         return int(self._triangles_world.shape[0])
 
 
-def prepare_mesh(source: MeshInput, *, repair: bool = True) -> PreparedMesh:
-    """Normalize and validate a mesh once for reuse by downstream algorithms.
-
-    ``repair`` is accepted for compatibility and has no effect. It used to allow
-    an optional MeshFix pass, which is no longer part of vvox.
-    """
+def prepare_mesh(source: MeshInput) -> PreparedMesh:
+    """Normalize and validate a mesh once for reuse by downstream algorithms."""
 
     if isinstance(source, PreparedMesh):
         return source
@@ -193,10 +189,10 @@ def validate_prepared_mesh(source: MeshArrays) -> PreparedMesh:
     )
 
 
-def load_mesh(source: MeshInput, *, repair: bool = True) -> MeshData:
+def load_mesh(source: MeshInput) -> MeshData:
     """Return the backend-neutral view of a raw or already-prepared mesh."""
 
-    prepared = prepare_mesh(source, repair=repair)
+    prepared = prepare_mesh(source)
     used = np.zeros(len(prepared.vertices), dtype=bool)
     used[prepared.faces.ravel()] = True
     corners = prepared.vertices[used] if not used.all() else prepared.vertices

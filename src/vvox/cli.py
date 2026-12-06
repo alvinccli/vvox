@@ -84,11 +84,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional selected-backend working-memory budget in GiB.",
     )
-    voxelize_parser.add_argument(
-        "--no-repair",
-        action="store_true",
-        help="Ignored. vvox no longer runs MeshFix; the flag is kept so existing commands still work.",
-    )
     return parser
 
 
